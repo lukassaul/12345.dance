@@ -102,6 +102,11 @@
       <option value="octave">octave</option>
       <option value="unison">unison</option>
     </select>
+    <div class="chk"><input type="checkbox" id="organ" checked><span>Organ chorale (averaged harmony)</span></div>
+    <label>Organ voices <b id="orgVV"></b></label><input id="orgV" type="range" min="1" max="4" value="3">
+    <label>Organ memory (bars) <b id="orgMV"></b></label><input id="orgM" type="range" min="0.5" max="4" step="0.5" value="2">
+    <label>Organ sound</label>
+    <select id="orgS"><option value="drawbar">drawbar (synth)</option><option value="pipe">pipe (samples, looped)</option></select>
     <div class="chk"><input type="checkbox" id="inner" checked><span>Binet inner voices</span></div>
     <div class="chk"><input type="checkbox" id="ground" checked><span>Ground bass (a(n) mod 2)</span></div>
     <div class="chk"><input type="checkbox" id="groove" checked><span>Substitution groove</span></div>
@@ -183,12 +188,14 @@ function readKnobs(){
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
   P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
   P.math=$("showMath").checked; P.raw=$("raw").checked; P.instr=$("instr").value;
+  P.organ=$("organ").checked; P.orgV=+$("orgV").value; P.orgM=+$("orgM").value; P.orgS=$("orgS").value;
+  $("orgVV").textContent=P.orgV; $("orgMV").textContent=P.orgM;
   const S=SEQS[P.seq]; const maxV=S.c.length+1; $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
   $("bpmV").textContent=P.bpm; $("voicesV").textContent=P.voices; $("unitV").textContent=P.unit;
   $("termsV").textContent=P.terms;
   $("math").style.display=P.math?"block":"none";
 }
-document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); }));
+document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); if(P.orgS==="pipe") preloadOrgan(); if(!P.organ) organAllOff(); }));
 $("panelToggle").onclick=()=>$("panel").classList.toggle("closed");
 if(innerWidth<700) $("panel").classList.add("closed");
 readKnobs();
@@ -256,6 +263,56 @@ function sampleWalk(A,s,t,L){ const W=walkCounts(A,t,L); let u=s, path=[s], rank
     if(pick<0){ pick=path[path.length-1]; } path.push(pick); u=pick; }
   return {path, rank:rank+1, count:W[L][s]}; }
 
+// ---------------------------------------------------------------- organ chorale
+// Harmony = top pitch classes of a duration-weighted, exponentially fading histogram of recent melody notes.
+// Each voice holds while its note stays in the harmony and otherwise steps to the nearest chord tone.
+// Each voice aims to sound about half the time: at group starts it drops out if its running on-fraction
+// is above 1/2 and comes back in if below; different time constants keep the voices from switching together.
+const ORG_CENTERS=[45,53,60,65], ORG_TAU=[3.0,2.0,1.4,1.0]; // centers in MIDI; tau in bars
+let organ=[], orgHist=[], orgChord=[];
+function organReset(){ organAllOff(); organ=ORG_CENTERS.map((c,i)=>({center:c,tauBars:ORG_TAU[i],avg:i%2?0.6:0.4,on:false,midi:null,node:null})); orgHist=[]; orgChord=[]; }
+function organAllOff(){ const t=ctx?ctx.currentTime:0; organ.forEach(v=>{ if(v.node){ v.node.release(t); v.node=null; } v.on=false; v.midi=null; }); }
+function preloadOrgan(){ if(!ctx) return; for(let m=36;m<=84;m++) loadSample("church_organ",m); }
+function organStart(t,midi){
+  const g=ctx.createGain(); g.connect(master); g.connect(revSend); const peak=0.075;
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+0.06);
+  const buf=sampleCache["church_organ:"+midi]; let srcs=[];
+  if(P.orgS==="pipe" && buf instanceof AudioBuffer){
+    const s0=ctx.createBufferSource(); s0.buffer=buf; s0.loop=true; s0.loopStart=Math.min(0.5,buf.duration*0.3); s0.loopEnd=Math.max(s0.loopStart+0.2,buf.duration-0.2);
+    s0.connect(g); s0.start(t); srcs=[s0]; g.gain.value=0; }
+  else { const f=440*Math.pow(2,(midi-69)/12);
+    [[1,1],[2,0.5],[3,0.22],[4,0.18],[0.5,0.25]].forEach(([h,a])=>{ const o=ctx.createOscillator(), og=ctx.createGain(); o.type="sine"; o.frequency.value=f*h; og.gain.value=a; o.connect(og); og.connect(g); o.start(t); srcs.push(o); }); }
+  return { release:(tr)=>{ const tt=Math.max(tr,ctx.currentTime); g.gain.cancelScheduledValues(tt); g.gain.setValueAtTime(peak,tt); g.gain.exponentialRampToValueAtTime(0.0001,tt+0.12); srcs.forEach(x=>x.stop(tt+0.15)); } };
+}
+function nearestMidi(pc,center){ let best=null; for(let k=-6;k<=3;k++){ const m=degMidi(pc+SCALES[P.mod].length*k,69); if(best===null || Math.abs(m-center)<Math.abs(best-center)) best=m; } return best; }
+function organBeat(t,S,pos,T){
+  if(!P.organ || P.raw){ if(organ.some(v=>v.on)) organAllOff(); return; }
+  const L=SCALES[P.mod].length, tau=P.orgM*4*S.period, w={};
+  orgHist=orgHist.filter(h=>T-h.T<tau*4);
+  orgHist.forEach(h=>{ const pc=((h.deg%L)+L)%L; w[pc]=(w[pc]||0)+h.d*Math.exp(-(T-h.T)/tau); });
+  const target=Object.keys(w).map(Number).sort((a,b)=>w[b]-w[a]).slice(0,3); orgChord=target;
+  if(!target.length) return;
+  const groupStart=metric(S,pos)>=0.8, beatTicks=4;
+  organ.forEach((v,i)=>{
+    const k=Math.exp(-beatTicks/(v.tauBars*4*S.period)); v.avg=v.avg*k+(v.on?1:0)*(1-k);
+    const active=i<P.orgV;
+    const taken=organ.filter((o,j)=>j!==i && o.on).map(o=>((degOf(o.midi)%L)+L)%L);
+    const pick=()=>{ const free=target.filter(pc=>!taken.includes(pc)), pool=(i===0?[target[0]]:(free.length?free:target));
+      let best=null; pool.forEach(pc=>{ const m=nearestMidi(pc,v.on?v.midi:v.center); if(best===null || Math.abs(m-(v.on?v.midi:v.center))<Math.abs(best-(v.on?v.midi:v.center))) best=m; }); return best; };
+    if(v.on){
+      const pcCur=((degOf(v.midi)%L)+L)%L;
+      const others=organ.some((o,j)=>j!==i && o.on);
+      if(!active || (groupStart && v.avg>0.55 && others)){ v.node.release(t); v.node=null; v.on=false; v.midi=null; }
+      else if(!target.includes(pcCur)){ const m=pick(); if(m!==v.midi){ v.node.release(t); v.midi=m; v.node=organStart(t,m); } }
+    } else if(active && ((groupStart && v.avg<0.45) || !organ.some(o=>o.on))){ v.midi=pick(); v.node=organStart(t,v.midi); v.on=true; }
+  });
+}
+const degOfCache={};
+function degOf(midi){ // scale degree (relative to A4 base) of a MIDI note produced by degMidi
+  const key=P.mod+":"+midi; if(key in degOfCache) return degOfCache[key];
+  for(let d=-60; d<=40; d++) if(degMidi(d,69)===midi) return degOfCache[key]=d; return degOfCache[key]=0; }
+organReset();
+
 // ---------------------------------------------------------------- scheduler
 // Meter: one bar = (period of a(n) mod 2) quarter beats, grouped 2+2+...+3.
 // Melody: each term gets a 16th, 8th or quarter from how far its note leaps compared with the
@@ -283,6 +340,7 @@ function scheduleTick(t){
       walk=sampleWalk(S.adj,s0,t0,B); walk.L=B; walk.seq=P.seq; walk.from=s0; walk.to=t0; }
     const kickNow=!P.raw && P.ground && (bit===1 || pos===0);
     if(kickNow){ kick(t,0.9*(P.accents?w:0.75)); bass(t, pos===0?33:45, td*4*0.95, 0.3*(P.accents?w:0.75)); }
+    organBeat(t,S,pos,T);
     queue.push({type:"beat",t,beat,from:walk.path[bi],to:walk.path[bi+1],rank:walk.rank,count:walk.count,wFrom:walk.from,wTo:walk.to,
                 kick:kickNow||pos===0,down:pos===0,a:S.terms[beat%P.terms],diss:lastDiss});
   }
@@ -297,6 +355,7 @@ function scheduleTick(t){
     if(P.raw){ note(t,60+modB(a,12),d*td*0.95,0.3,"lead"); }
     else {
       const deg=modB(a,P.mod), len=d*td;
+      orgHist.push({deg,d,T});
       note(t,degMidi(deg,69),len*1.05,0.27*vel,"lead");
       if(d>=2){ const maxC=Math.max(...S.c.map(Math.abs));
         for(let i=1;i<P.voices;i++){ const ci=S.c[i-1], k=n-i*P.unit; if(ci===undefined || k<0) continue;
@@ -313,7 +372,8 @@ function scheduleTick(t){
 function tick(){ while(nextTime<ctx.currentTime+0.12){ scheduleTick(nextTime); nextTime+=tickDur(); } }
 $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
-  if(timer){ clearInterval(timer); timer=null; $("play").textContent="▶ Play"; return; }
+  if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
+  organReset(); if(P.orgS==="pipe") preloadOrgan();
   ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
@@ -409,6 +469,7 @@ function updateMath(S,ev){
    `<div class="row">Binet remainder e(n) = ${e.toExponential(2)} → ${S.pisot?"inner voices resolve":"inner voices never resolve"}</div>`+
    `<div class="row">Canon: voices play a(n−${P.unit}), a(n−${2*P.unit}), … weighted ${S.c.join(", ")} (negative = inverted)</div>`+
    `<div class="row">Meter: ${S.period}/4 (a(n) mod 2 has period ${S.period}), grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
+   `<div class="row">Organ: ${P.organ? (organ.filter(v=>v.on).map(v=>noteName(v.midi)).join(" ")||"resting")+" · chord tones "+orgChord.map(pc=>noteName(degMidi(pc,57)).replace(/\d+$/,"")).join(" ") : "off"}</div>`+
    `<div class="row">Dancer: routine #${ev.rank} of ${ev.count} — walks of length ${S.period} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}</div>`;
 }
 let curBeat=null, curNote=null, lastNote=-1;
