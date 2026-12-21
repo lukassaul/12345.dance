@@ -105,9 +105,8 @@
     <div class="chk"><input type="checkbox" id="inner" checked><span>Binet inner voices</span></div>
     <div class="chk"><input type="checkbox" id="ground" checked><span>Ground bass (a(n) mod 2)</span></div>
     <div class="chk"><input type="checkbox" id="groove" checked><span>Substitution groove</span></div>
-    <div class="chk"><input type="checkbox" id="accents" checked><span>Accents (a(n) mod 3)</span></div>
+    <div class="chk"><input type="checkbox" id="accents" checked><span>Metric accents (bar of mod-2 period)</span></div>
     <div class="sep"></div>
-    <label>Routine length <b id="routineV"></b></label><input id="routine" type="range" min="3" max="10" value="7">
     <label>Terms before the loop <b id="termsV"></b></label><input id="terms" type="range" min="16" max="256" step="8" value="64">
     <div class="chk"><input type="checkbox" id="dancer" checked><span>Dancer</span></div>
     <div class="chk"><input type="checkbox" id="bgOn" checked><span>Background</span></div>
@@ -182,11 +181,11 @@ function readKnobs(){
   P.seq=$("seq").value; P.bpm=+$("bpm").value; P.mod=+$("mod").value;
   P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
-  P.routine=+$("routine").value; P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
+  P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
   P.math=$("showMath").checked; P.raw=$("raw").checked; P.instr=$("instr").value;
   const S=SEQS[P.seq]; const maxV=S.c.length+1; $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
   $("bpmV").textContent=P.bpm; $("voicesV").textContent=P.voices; $("unitV").textContent=P.unit;
-  $("routineV").textContent=P.routine; $("termsV").textContent=P.terms;
+  $("termsV").textContent=P.terms;
   $("math").style.display=P.math?"block":"none";
 }
 document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); }));
@@ -196,7 +195,7 @@ readKnobs();
 
 // ---------------------------------------------------------------- audio
 let ctx=null, master, revSend, noiseBuf, timer=null, nextTime=0, step=0, queue=[];
-const stepDur=()=>60/P.bpm/2; // eighth notes
+const tickDur=()=>60/P.bpm/4; // sixteenth notes; tempo is in quarter notes
 const SCALES={12:[0,1,2,3,4,5,6,7,8,9,10,11], 7:[0,2,3,5,7,8,10], 5:[0,3,5,7,10]};
 const INTERVALS={fifth:[0,-5,-12,-17], octave:[0,-12,-24,12], unison:[0,0,0,0]};
 const modB=(a,m)=>Number(((a%BigInt(m))+BigInt(m))%BigInt(m));
@@ -258,37 +257,64 @@ function sampleWalk(A,s,t,L){ const W=walkCounts(A,t,L); let u=s, path=[s], rank
   return {path, rank:rank+1, count:W[L][s]}; }
 
 // ---------------------------------------------------------------- scheduler
-function scheduleStep(s,t){
-  const S=SEQS[P.seq], d=stepDur(), n=s%P.terms, a=S.terms[n];
-  const r3=modB(a,3), acc=P.accents?[0.55,0.8,1][r3]:0.8;
-  const ev={t,s,n,a,acc,kick:false,letter:null,diss:0,from:0,to:0,rank:0,count:0,phrase:0};
-  // dancer routine: a uniformly random walk, one of the a(L)-style counts
-  const L=P.routine, pos=s%L, ph=Math.floor(s/L), last=S.adj.length-1;
-  if(pos===0 || !walk || walk.L!==L || walk.seq!==P.seq){ const [s0,t0]= ph%2===0?[0,last]:[last,0]; walk=sampleWalk(S.adj,s0,t0,L); walk.L=L; walk.seq=P.seq; walk.from=s0; walk.to=t0; }
-  ev.from=walk.path[pos]; ev.to=walk.path[pos+1]; ev.rank=walk.rank; ev.count=walk.count; ev.wFrom=walk.from; ev.wTo=walk.to; ev.phrase=ph;
-
-  if(P.raw){ note(t,60+modB(a,12),d*0.9,0.32,"lead"); if(modB(a,2)===1) ev.kick=true; queue.push(ev); return; }
-
-  const deg=modB(a,P.mod);
-  note(t,degMidi(deg,69),d*1.7,0.26*acc,"lead");
-  const maxC=Math.max(...S.c.map(Math.abs));
-  for(let i=1;i<P.voices;i++){ const ci=S.c[i-1], k=s-i*P.unit; if(ci===undefined || k<0) continue;
-    let dv=modB(S.terms[k%P.terms],P.mod); if(ci<0) dv=-dv;
-    note(t,degMidi(dv,69)+INTERVALS[P.interval][i],d*1.7,0.2*Math.abs(ci)/maxC*acc,"voice"); }
-  const e=S.err(n); ev.diss=Math.min(1,Math.abs(e));
-  if(P.inner && ev.diss>0.03) note(t,degMidi(deg,69)+1,d*1.5,0.11*ev.diss,"inner");
-  if(P.ground && modB(a,2)===1){ kick(t,0.85*acc); bass(t,45,d*0.95,0.3); ev.kick=true; }
-  if(P.groove){ const ch=S.word[s%S.word.length]; ev.letter=ch;
-    if(ch==="a") noiseHit(t,0.035,0.16*acc,"highpass",7500);
-    else if(ch==="b") noiseHit(t,0.12,0.12*acc,"bandpass",1800,0.8);
-    else noiseHit(t,0.22,0.2*acc,"highpass",6000); }
-  queue.push(ev);
+// Meter: one bar = (period of a(n) mod 2) quarter beats, grouped 2+2+...+3.
+// Melody: each term gets a 16th, 8th or quarter from how far its note leaps compared with the
+// sequence's mean leap; while the growth ratio is still settling toward the growth constant, a quarter.
+// No note crosses a beat-group boundary, so every downbeat and group start is freshly articulated.
+let T=0, melTick=0, mIdx=0, beatCount=0, eighthCount=0, lastDiss=0;
+function groups(B){ if(B<=3) return [B]; const g=[]; let r=B; while(r>3){ g.push(2); r-=2; } g.push(r); return g; }
+function metric(S,pos){ if(pos===0) return 1; let acc=0; for(const g of groups(S.period)){ if(pos===acc*4) return 0.82; acc+=g; }
+  return pos%4===0?0.64 : pos%2===0?0.5 : 0.4; }
+function roomLeft(S,pos){ let acc=0; for(const g of groups(S.period)){ acc+=g*4; if(pos<acc) return acc-pos; } return 4*S.period-pos; }
+const pDeg=(S,n)=>modB(S.terms[((n%P.terms)+P.terms)%P.terms],P.mod);
+function meanLeap(S){ const key=S.id+"|"+P.mod+"|"+P.terms; if(S._mk===key) return S._mu;
+  let sum=0,c=0; for(let n=4;n<Math.min(P.terms,240);n++){ sum+=Math.abs(pDeg(S,n)-pDeg(S,n-1)); c++; } S._mk=key; S._mu=(sum/c)||1; return S._mu; }
+function chooseDur(S,n){
+  if(n<1) return 4;
+  const prev=S.terms[n-1], ratio= prev>0n ? Number(S.terms[n])/Number(prev) : 0;
+  if(!ratio || Math.abs(ratio/Math.abs(S.lam)-1)>0.08) return 4;          // opening statement
+  const leap=Math.abs(pDeg(S,n)-pDeg(S,n-1)), mu=meanLeap(S);
+  return leap>1.4*mu ? 4 : leap<0.6*mu ? 1 : 2; }
+function scheduleTick(t){
+  const S=SEQS[P.seq], B=S.period, TPB=4*B, pos=T%TPB, td=tickDur();
+  if(pos%4===0){ // beat: ground bass, dancer step
+    const beat=beatCount++, bi=beat%B, w=metric(S,pos), bit=modB(S.terms[beat%P.terms],2);
+    if(bi===0 || !walk || walk.seq!==P.seq || walk.L!==B){ const last=S.adj.length-1, ph=Math.floor(beat/B), [s0,t0]= ph%2===0?[0,last]:[last,0];
+      walk=sampleWalk(S.adj,s0,t0,B); walk.L=B; walk.seq=P.seq; walk.from=s0; walk.to=t0; }
+    const kickNow=!P.raw && P.ground && (bit===1 || pos===0);
+    if(kickNow){ kick(t,0.9*(P.accents?w:0.75)); bass(t, pos===0?33:45, td*4*0.95, 0.3*(P.accents?w:0.75)); }
+    queue.push({type:"beat",t,beat,from:walk.path[bi],to:walk.path[bi+1],rank:walk.rank,count:walk.count,wFrom:walk.from,wTo:walk.to,
+                kick:kickNow||pos===0,down:pos===0,a:S.terms[beat%P.terms],diss:lastDiss});
+  }
+  if(pos%2===0 && P.groove && !P.raw){ const ch=S.word[eighthCount++%S.word.length], v=P.accents?metric(S,pos):0.6;
+    if(ch==="a") noiseHit(t,0.035,0.17*v,"highpass",7500);
+    else if(ch==="b") noiseHit(t,0.12,0.13*v,"bandpass",1800,0.8);
+    else noiseHit(t,0.22,0.2*v,"highpass",6000); }
+  if(T>=melTick){
+    const n=mIdx%P.terms, a=S.terms[n];
+    let d= P.raw ? 2 : chooseDur(S,n); const room=roomLeft(S,pos); if(!P.raw && d>room) d=room;
+    const w=P.accents?metric(S,pos):0.7, vel=w*(d>=4?1.1:1);
+    if(P.raw){ note(t,60+modB(a,12),d*td*0.95,0.3,"lead"); }
+    else {
+      const deg=modB(a,P.mod), len=d*td;
+      note(t,degMidi(deg,69),len*1.05,0.27*vel,"lead");
+      if(d>=2){ const maxC=Math.max(...S.c.map(Math.abs));
+        for(let i=1;i<P.voices;i++){ const ci=S.c[i-1], k=n-i*P.unit; if(ci===undefined || k<0) continue;
+          let dv=modB(S.terms[k],P.mod); if(ci<0) dv=-dv;
+          note(t,degMidi(dv,69)+INTERVALS[P.interval][i],len*1.05,0.19*Math.abs(ci)/maxC*vel,"voice"); } }
+      lastDiss=Math.min(1,Math.abs(S.err(n)));
+      if(P.inner && lastDiss>0.03) note(t,degMidi(deg,69)+1,len,0.11*lastDiss,"inner");
+    }
+    queue.push({type:"note",t,n,a,d,diss:lastDiss});
+    melTick=T+d; mIdx++;
+  }
+  T++;
 }
-function tick(){ while(nextTime<ctx.currentTime+0.12){ scheduleStep(step,nextTime); nextTime+=stepDur(); step++; } }
+function tick(){ while(nextTime<ctx.currentTime+0.12){ scheduleTick(nextTime); nextTime+=tickDur(); } }
 $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; $("play").textContent="▶ Play"; return; }
-  ctx.resume(); nextTime=ctx.currentTime+0.08; step=0; queue=[]; walk=null;
+  ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
 
@@ -382,26 +408,30 @@ function updateMath(S,ev){
    `<div class="row">n = ${ev.n} · a(n) = ${aStr.length>24?aStr.slice(0,10)+"…("+aStr.length+" digits)":aStr} · a(n+1)/a(n) = ${isNaN(ratio)?"—":f(ratio)}</div>`+
    `<div class="row">Binet remainder e(n) = ${e.toExponential(2)} → ${S.pisot?"inner voices resolve":"inner voices never resolve"}</div>`+
    `<div class="row">Canon: voices play a(n−${P.unit}), a(n−${2*P.unit}), … weighted ${S.c.join(", ")} (negative = inverted)</div>`+
-   `<div class="row">Ground loop: a(n) mod 2 has period ${S.period}</div>`+
-   `<div class="row">Dancer: routine #${ev.rank} of ${ev.count} — walks of length ${P.routine} from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}</div>`;
+   `<div class="row">Meter: ${S.period}/4 (a(n) mod 2 has period ${S.period}), grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
+   `<div class="row">Dancer: routine #${ev.rank} of ${ev.count} — walks of length ${S.period} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}</div>`;
 }
+let curBeat=null, curNote=null, lastNote=-1;
 function frame(){
   requestAnimationFrame(frame);
   const S=SEQS[P.seq]; g2.clearRect(0,0,W,H);
   const now=ctx?ctx.currentTime:0;
-  while(queue.length>1 && queue[1].t<=now) queue.shift();
-  if(queue.length && queue[0].t<=now) cur=queue[0];
-  const ev=cur && timer ? cur : {t:0,s:0,n:0,a:S.terms[0],acc:.8,kick:false,diss:0,from:0,to:0,rank:0,count:0,wFrom:0,wTo:0};
-  const prog=timer?Math.min(1.2,(now-ev.t)/stepDur()):0.5+0.5*Math.sin(performance.now()/600);
-  const pulse=ev.kick?Math.max(0,1-prog):0;
-  if(P.bg) drawBackground(S,(ev.s+Math.min(1,prog))/P.routine,pulse,ev.n);
-  drawStrip(S,ev.n);
+  while(queue.length && queue[0].t<=now){ const e=queue.shift(); if(e.type==="beat") curBeat=e; else curNote=e; }
+  const idle=!timer||!curBeat;
+  const ev= idle ? {t:0,beat:0,a:S.terms[0],kick:false,diss:0,from:0,to:0,rank:0,count:0,wFrom:0,wTo:0} : curBeat;
+  const beatLen=4*tickDur();
+  const prog= idle ? 0.5+0.5*Math.sin(performance.now()/600) : Math.min(1.2,(now-ev.t)/beatLen);
+  const pulse= ev.kick ? Math.max(0,1-prog)*(ev.down?1.4:1) : 0;
+  const n= curNote && timer ? curNote.n : 0;
+  if(P.bg) drawBackground(S,(ev.beat+Math.min(1,prog))/S.period,Math.min(1,pulse),n);
+  drawStrip(S,n);
   if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog));
-    if(timer && ev.s!==lastStep){ const cnt=ev.kick?16:5; for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
-  if(timer && ev.s!==lastStep){ lastStep=ev.s; showCard(S,ev.n); if(P.math) updateMath(S,ev); }
+    if(!idle && ev.beat!==lastStep){ lastStep=ev.beat; const cnt=ev.down?22:ev.kick?12:4;
+      for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
+  if(curNote && timer && curNote.n!==lastNote){ lastNote=curNote.n; showCard(S,curNote.n); if(P.math) updateMath(S,{...ev,...curNote}); }
   for(let i=sparks.length-1;i>=0;i--){ const p=sparks[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.12; p.life-=0.02; if(p.life<=0){ sparks.splice(i,1); continue; }
     g2.fillStyle=`hsla(${p.h},95%,75%,${p.life})`; g2.fillRect(p.x-2,p.y-2,4,4); }
-  if(!timer){ g2.fillStyle="rgba(244,236,255,.8)"; g2.font="15px system-ui"; g2.textAlign="center"; g2.fillText(`Today's canon: ${S.id} · ${S.sym} = ${S.lam.toFixed(10)}`,W/2,H*0.42); }
+  if(!timer){ g2.fillStyle="rgba(244,236,255,.8)"; g2.font="15px system-ui"; g2.textAlign="center"; g2.fillText(`Today's canon: ${S.id} · ${S.sym} = ${S.lam.toFixed(10)}`,W/2,H*0.62); }
 }
 requestAnimationFrame(frame);
 </script>
