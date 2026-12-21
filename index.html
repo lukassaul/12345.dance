@@ -128,7 +128,8 @@
     <div class="chk"><input type="checkbox" id="groove" checked><span>Substitution groove</span></div>
     <div class="chk"><input type="checkbox" id="accents" checked><span>Metric accents (bar of mod-2 period)</span></div>
     <div class="sep"></div>
-    <label>Terms before the loop <b id="termsV"></b></label><input id="terms" type="range" min="16" max="256" step="8" value="64">
+    <div class="chk"><input type="checkbox" id="loop"><span>Loop</span></div>
+    <label>Loop length (terms) <b id="termsV"></b></label><input id="terms" type="range" min="16" max="256" step="8" value="64">
     <div class="chk"><input type="checkbox" id="dancer" checked><span>Dancer</span></div>
     <div class="chk"><input type="checkbox" id="bgOn" checked><span>Background</span></div>
     <div class="chk"><input type="checkbox" id="showMath"><span>Show the math</span></div>
@@ -393,9 +394,11 @@ function readKnobs(){
   P.organ=$("organ").checked; P.orgV=+$("orgV").value; P.orgM=+$("orgM").value; P.orgS=$("orgS").value;
   $("orgVV").textContent=P.orgV; $("orgMV").textContent=P.orgM;
   const S=SEQS[P.seq]; const maxV=S.c?S.c.length+1:4;
-  $("terms").max=Math.min(256,S.terms.length-1); if(P.terms>S.terms.length-1){ P.terms=S.terms.length-1; $("terms").value=P.terms; } $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
+  P.loop=$("loop").checked; $("terms").disabled=!P.loop;
+  $("terms").max=Math.min(256,S.terms.length-1); if(P.terms>S.terms.length-1){ P.terms=S.terms.length-1; $("terms").value=P.terms; }
+  if(!P.loop) P.terms=S.terms.length;                    // no loop: the whole listed sequence, then the piece ends $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
   $("bpmV").textContent=P.bpm; $("voicesV").textContent=P.voices; $("unitV").textContent=P.unit;
-  $("termsV").textContent=P.terms;
+  $("termsV").textContent=P.loop?P.terms:"off";
   $("math").style.display=P.math?"block":"none";
 }
 document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); if(P.orgS==="pipe") preloadOrgan(); if(!P.organ) organAllOff(); }));
@@ -563,8 +566,16 @@ function scheduleFree(t,S,td){
   });
   T++;
 }
+function endPiece(t){
+  clearInterval(timer); timer=null; const tEnd=Math.max(t,ctx.currentTime)+1.2;
+  organ.forEach(v=>{ if(v.node){ v.node.release(tEnd); v.node=null; } v.on=false; v.midi=null; });
+  $("play").textContent="▶ Play again"; queue.push({type:"note",t:tEnd,n:Math.max(0,mIdx-1),a:SEQS[P.seq].terms[Math.max(0,mIdx-1)],d:4,diss:0,end:true});
+  setTimeout(()=>{ $("astat2").textContent=`Fin — all ${SEQS[P.seq].terms.length} listed terms of ${P.seq}. Press NEXT for the next sequence.`; }, Math.max(0,(tEnd-ctx.currentTime)*1000));
+}
 function scheduleTick(t){
   const S=SEQS[P.seq], td=tickDur();
+  const done = S.free ? (free && free.voices[0].idx>=S.terms.length) : (mIdx>=S.terms.length && T>=melTick);
+  if(!P.loop && done){ endPiece(t); return; }
   if(S.free){ scheduleFree(t,S,td); return; }
   if(T===0 || T-barStart>=4*barBeats){ barStart=T; barBeats=barLength(S,beatCount); }
   const B=barBeats, pos=T-barStart;
@@ -609,12 +620,12 @@ function scheduleTick(t){
   }
   T++;
 }
-function tick(){ while(nextTime<ctx.currentTime+0.12){ scheduleTick(nextTime); nextTime+=tickDur(); } }
+function tick(){ while(timer && nextTime<ctx.currentTime+0.12){ scheduleTick(nextTime); nextTime+=tickDur(); } }
 $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
   organReset(); if(P.orgS==="pipe") preloadOrgan();
-  ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; free=null; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
+  $("astat2").textContent=""; ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; free=null; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
 
@@ -691,7 +702,7 @@ function showCard(S,n){
   $("alink").textContent="oeis.org/"+S.id+" ↗"; $("alink").href=$("alink2").href="https://oeis.org/"+S.id; $("aname").textContent=S.name.length>110?S.name.slice(0,108)+"…":S.name;
   if(document.activeElement!==$("cur") && navId===S.id) $("cur").value=S.id;
   $("aorder").textContent=`order ${S.order.toFixed(2)}`; $("aorder").style.color=`hsl(${Math.round(120*S.order)},80%,65%)`;
-  const T=S.terms, lo=Math.max(0,n-4), hi=n+4;
+  const T=S.terms, lo=Math.max(0,n-4), hi=Math.min(T.length-1,n+4);
   let h=""; for(let m=lo;m<=hi;m++) h+=`<span class="${m===n?"now":""}" title="a(${m+S.offset})">${fmtBig(T[m])}</span>`; $("ticker").innerHTML=h;
   // difference table: row k holds Δ^k a(m); the bold entries are the diagonal that ends at the current term
   const w=8, start=Math.max(0,n-w+1); let rows=[]; let cur=T.slice(start,n+1);
