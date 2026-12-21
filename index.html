@@ -26,14 +26,30 @@
   .chk { display:flex; align-items:center; gap:6px; margin:5px 0; color:var(--ink); font-size:13px; }
   .chk input { margin:0; }
   .sep { border-top:1px solid rgba(255,255,255,.1); margin:10px 0 6px; }
-  #math { position:fixed; left:18px; top:84px; width:min(430px,calc(100% - 300px)); background:var(--panel); border:1px solid rgba(255,255,255,.12);
+  #card { position:fixed; top:12px; left:50%; transform:translateX(-50%); width:min(640px,calc(100% - 640px)); min-width:420px; background:var(--panel);
+          border:1px solid rgba(255,255,255,.14); border-radius:16px; padding:10px 16px 8px; text-align:center; }
+  #card .aid { font-size:15px; color:var(--dim); }
+  #card .aid a { font-size:28px; font-weight:800; color:var(--accent2); text-decoration:none; margin-right:8px; letter-spacing:.5px; }
+  #card .aid a:hover { text-decoration:underline; }
+  #ticker { font:600 20px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap; overflow:hidden; margin-top:2px; }
+  #ticker span { display:inline-block; min-width:44px; padding:0 6px; color:var(--dim); transition:all .12s; }
+  #ticker span.now { color:#fff; font-size:28px; text-shadow:0 0 14px var(--accent); }
+  #diffs { display:inline-block; text-align:left; font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; margin-top:2px; color:var(--dim); }
+  #diffs .row { white-space:nowrap; }
+  #diffs .row i { font-style:normal; display:inline-block; width:22px; text-align:left; color:#8f7bb8; }
+  #diffs span { display:inline-block; width:56px; text-align:center; }
+  #diffs span.hot { color:#fff; font-weight:700; }
+  #card .credit { font-size:11px; color:var(--dim); margin-top:4px; }
+  #card .credit a { color:var(--accent2); }
+  #math { position:fixed; left:18px; top:92px; width:300px; font-size:12px !important; background:var(--panel); border:1px solid rgba(255,255,255,.12);
           border-radius:14px; padding:10px 14px; font-size:13px; display:none; }
   #math a { color:var(--accent2); }
   #math .row { margin:3px 0; }
   #math .ok { color:#7dffa8; } #math .no { color:#ff8a8a; }
   footer { position:fixed; left:0; right:0; bottom:0; padding:6px 18px; font-size:11px; color:var(--dim); pointer-events:none; text-align:right; }
   footer a { color:var(--dim); pointer-events:auto; }
-  @media (max-width:700px) { #panel { width:210px; } #math { width:calc(100% - 36px); top:auto; bottom:120px; } header h1 { font-size:20px; } }
+  @media (max-width:1100px) { #card { width:calc(100% - 300px); min-width:0; left:12px; transform:none; top:84px; } #math { top:300px; } }
+  @media (max-width:700px) { #card { width:calc(100% - 24px); } #ticker { font-size:15px; } #ticker span.now { font-size:20px; } #diffs span { width:44px; } #panel { width:210px; } #math { width:calc(100% - 36px); top:auto; bottom:120px; } header h1 { font-size:20px; } }
 </style>
 </head>
 <body>
@@ -43,6 +59,13 @@
   <p>Oh He Is! — integer sequences, danced</p>
 </header>
 
+<section id="card">
+  <div class="aid"><a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">A006054</a><span id="aname"></span></div>
+  <div id="ticker"></div>
+  <div id="diffs"></div>
+  <div class="credit">From <a href="https://oeis.org" target="_blank" rel="noopener">The On-Line Encyclopedia of Integer Sequences®</a>, founded by N. J. A. Sloane ·
+    <a id="alink2" href="https://oeis.org/A006054" target="_blank" rel="noopener">read the full entry ↗</a></div>
+</section>
 <div id="math"></div>
 <button id="play">▶ Play</button>
 
@@ -54,6 +77,14 @@
       <option value="A006054">A006054 · σ (heptagon, Pisot)</option>
       <option value="A006053">A006053 · ρ (heptagon, not Pisot)</option>
       <option value="A000045">A000045 · φ (Fibonacci)</option>
+    </select>
+    <label>Instrument <b id="loadV"></b></label>
+    <select id="instr">
+      <option value="harpsichord">harpsichord</option>
+      <option value="church_organ">church organ</option>
+      <option value="choir_aahs">choir</option>
+      <option value="string_ensemble_1">strings</option>
+      <option value="">synth (no download)</option>
     </select>
     <label>Tempo <b id="bpmV"></b></label><input id="bpm" type="range" min="60" max="160" value="96">
     <label>Scale (melody = a(n) mod m)</label>
@@ -86,18 +117,18 @@
   </div>
 </div>
 
-<footer>Unofficial fan project · sequences from the <a href="https://oeis.org" target="_blank" rel="noopener">OEIS®</a> · each page links to its entry</footer>
+<footer>Unofficial fan project, made with gratitude to N. J. A. Sloane and the <a href="https://oeis.org" target="_blank" rel="noopener">OEIS®</a> editors · instrument samples: FluidR3 GM via <a href="https://github.com/gleitz/midi-js-soundfonts" target="_blank" rel="noopener">midi-js-soundfonts</a></footer>
 
 <script>
 "use strict";
 // ---------------------------------------------------------------- sequences
 const SEQS = {
   A006054: { id:"A006054", sym:"σ", c:[2,1,-1], init:[0n,0n,1n], adj:[[1,1,0],[1,1,1],[0,1,0]],
-             sub:{a:"ab", b:"abc", c:"b"}, fold:7, spots:["L","C","R"], note:"long heptagon diagonal" },
+             sub:{a:"ab", b:"abc", c:"b"}, fold:7, spots:["L","C","R"], note:"long heptagon diagonal", desc:"grows like σ = 2.2469796…, the heptagon's long diagonal" },
   A006053: { id:"A006053", sym:"ρ", c:[1,2,-1], init:[0n,0n,1n], adj:[[1,1,0],[1,0,1],[0,1,0]],
-             sub:{a:"ab", b:"ac", c:"b"}, fold:7, spots:["L","C","R"], note:"short heptagon diagonal" },
+             sub:{a:"ab", b:"ac", c:"b"}, fold:7, spots:["L","C","R"], note:"short heptagon diagonal", desc:"grows like ρ = 1.8019377…, the heptagon's short diagonal" },
   A000045: { id:"A000045", sym:"φ", c:[1,1], init:[0n,1n], adj:[[1,1],[1,0]],
-             sub:{a:"ab", b:"a"}, fold:5, spots:["L","R"], note:"pentagon diagonal (golden ratio)" },
+             sub:{a:"ab", b:"a"}, fold:5, spots:["L","R"], note:"pentagon diagonal (golden ratio)", desc:"the Fibonacci numbers, growing like φ = 1.6180339…" },
 };
 const NMAX = 600;
 
@@ -152,13 +183,13 @@ function readKnobs(){
   P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
   P.routine=+$("routine").value; P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
-  P.math=$("showMath").checked; P.raw=$("raw").checked;
+  P.math=$("showMath").checked; P.raw=$("raw").checked; P.instr=$("instr").value;
   const S=SEQS[P.seq]; const maxV=S.c.length+1; $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
   $("bpmV").textContent=P.bpm; $("voicesV").textContent=P.voices; $("unitV").textContent=P.unit;
   $("routineV").textContent=P.routine; $("termsV").textContent=P.terms;
   $("math").style.display=P.math?"block":"none";
 }
-document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq; readKnobs(); if(old!==P.seq) walk=null; }));
+document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); }));
 $("panelToggle").onclick=()=>$("panel").classList.toggle("closed");
 if(innerWidth<700) $("panel").classList.add("closed");
 readKnobs();
@@ -180,8 +211,29 @@ function initAudio(){
   conv.buffer=ir; revSend=ctx.createGain(); revSend.gain.value=0.22; revSend.connect(conv); conv.connect(master);
   noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate); const nd=noiseBuf.getChannelData(0); for(let i=0;i<nd.length;i++) nd[i]=Math.random()*2-1;
 }
+// sampled instruments (FluidR3 GM, MIDI.js soundfont layout); the synth fills in until a note has loaded
+const SF_BASE="https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/";
+const NOTE_NAMES=["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+const SUSTAINED={church_organ:1, choir_aahs:1, string_ensemble_1:1};
+const sampleCache={};
+const noteName=m=>NOTE_NAMES[m%12]+(Math.floor(m/12)-1);
+function loadSample(inst,m){ const key=inst+":"+m; if(sampleCache[key]) return; sampleCache[key]="loading";
+  fetch(SF_BASE+inst+"-mp3/"+noteName(m)+".mp3").then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+   .then(b=>ctx.decodeAudioData(b)).then(buf=>{ sampleCache[key]=buf; loadStatus(); }).catch(()=>{ sampleCache[key]="fail"; loadStatus(); }); }
+function loadStatus(){ if(!P.instr){ $("loadV").textContent=""; return; } let ok=0,fail=0,tot=0;
+  for(let m=36;m<=96;m++){ const v=sampleCache[P.instr+":"+m]; tot++; if(v instanceof AudioBuffer) ok++; else if(v==="fail") fail++; }
+  $("loadV").textContent= ok===tot?"":(fail===tot?"samples unavailable, using synth":`loading ${ok}/${tot}`); }
+function preload(inst){ if(!inst||!ctx) return; for(let m=36;m<=96;m++) loadSample(inst,m); loadStatus(); }
+function sampled(t,midi,dur,gain){
+  if(!P.instr) return false; const buf=sampleCache[P.instr+":"+midi]; if(!(buf instanceof AudioBuffer)) return false;
+  const src=ctx.createBufferSource(), g=ctx.createGain(); src.buffer=buf; src.connect(g);
+  const peak=Math.max(gain*1.7,0.0002), sus=SUSTAINED[P.instr], end=sus?t+dur:t+Math.max(dur,0.9);
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+(sus?0.04:0.004));
+  if(sus){ g.gain.setValueAtTime(peak,end); } g.gain.exponentialRampToValueAtTime(0.0001,end+(sus?0.18:0.25));
+  g.connect(master); g.connect(revSend); src.start(t); src.stop(end+0.3); return true; }
 function env(g,t,peak,dur){ g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(peak,0.0002),t+0.006); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); }
 function note(t,midi,dur,gain,kind){
+  if(kind!=="inner" && sampled(t,midi,dur,gain)) return;
   const o=ctx.createOscillator(), g=ctx.createGain(); o.frequency.value=440*Math.pow(2,(midi-69)/12);
   o.type= kind==="lead"?"sawtooth": kind==="inner"?"sine": "triangle";
   let out=o;
@@ -192,7 +244,7 @@ function noiseHit(t,dur,gain,type,freq,q){ const s=ctx.createBufferSource(); s.b
   const g=ctx.createGain(); s.connect(f); f.connect(g); env(g,t,gain,dur); g.connect(master); s.start(t); s.stop(t+dur+0.05); }
 function kick(t,v){ const o=ctx.createOscillator(), g=ctx.createGain(); o.type="sine"; o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(42,t+0.13);
   o.connect(g); env(g,t,v,0.34); g.connect(master); o.start(t); o.stop(t+0.4); }
-function bass(t,midi,dur,v){ const o=ctx.createOscillator(), lp=ctx.createBiquadFilter(), g=ctx.createGain(); o.type="sawtooth"; o.frequency.value=440*Math.pow(2,(midi-69)/12);
+function bass(t,midi,dur,v){ if(sampled(t,midi,dur*1.2,v*0.8)) return; const o=ctx.createOscillator(), lp=ctx.createBiquadFilter(), g=ctx.createGain(); o.type="sawtooth"; o.frequency.value=440*Math.pow(2,(midi-69)/12);
   lp.type="lowpass"; lp.frequency.value=420; o.connect(lp); lp.connect(g); env(g,t,v,dur); g.connect(master); o.start(t); o.stop(t+dur+0.05); }
 
 // ---------------------------------------------------------------- dancer walks
@@ -234,7 +286,7 @@ function scheduleStep(s,t){
 }
 function tick(){ while(nextTime<ctx.currentTime+0.12){ scheduleStep(step,nextTime); nextTime+=stepDur(); step++; } }
 $("play").onclick=()=>{
-  if(!ctx) initAudio();
+  if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; $("play").textContent="▶ Play"; return; }
   ctx.resume(); nextTime=ctx.currentTime+0.08; step=0; queue=[]; walk=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
@@ -305,6 +357,20 @@ function drawDancer(S,ev,prog){
   g2.restore();
   return [x,shY];
 }
+const fmtBig=x=>{ const neg=x<0n, s=(neg?-x:x).toString(); const out= s.length<=9? s : s[0]+"."+s.slice(1,3)+"e"+(s.length-1); return (neg?"−":"")+out; };
+let cardKey="";
+function showCard(S,n){
+  const key=S.id+":"+n; if(key===cardKey) return; cardKey=key;
+  $("alink").textContent=S.id; $("alink").href=$("alink2").href="https://oeis.org/"+S.id; $("aname").textContent=S.desc;
+  const T=S.terms, lo=Math.max(0,n-4), hi=n+4;
+  let h=""; for(let m=lo;m<=hi;m++) h+=`<span class="${m===n?"now":""}" title="a(${m})">${fmtBig(T[m])}</span>`; $("ticker").innerHTML=h;
+  // difference table: row k holds Δ^k a(m); the bold entries are the diagonal that ends at the current term
+  const w=8, start=Math.max(0,n-w+1); let rows=[]; let cur=T.slice(start,n+1);
+  for(let k=0;k<4 && cur.length;k++){ rows.push(cur); cur=cur.slice(1).map((v,i)=>v-cur[i]); }
+  $("diffs").innerHTML=rows.map((r,k)=>`<div class="row"><i>${k?"Δ"+(k>1?"<sup>"+k+"</sup>":""):"a"}</i><span style="width:${28*k}px"></span>`+
+     r.map((v,i)=>`<span class="${i===r.length-1?"hot":""}">${fmtBig(v)}</span>`).join("")+`</div>`).join("");
+}
+showCard(SEQS[P.seq],0);
 function updateMath(S,ev){
   const f=v=>v.toFixed(8), others=S.roots.filter((_,i)=>i!==S.dom).map(r=>r[1]?`${r[0].toFixed(3)}±${Math.abs(r[1]).toFixed(3)}i`:r[0].toFixed(3));
   const rec=S.c.map((c,i)=>`${c<0?"− ":i?"+ ":""}${Math.abs(c)===1?"":Math.abs(c)}a(n−${i+1})`).join(" ");
@@ -332,7 +398,7 @@ function frame(){
   drawStrip(S,ev.n);
   if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog));
     if(timer && ev.s!==lastStep){ const cnt=ev.kick?16:5; for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
-  if(timer && ev.s!==lastStep){ lastStep=ev.s; if(P.math) updateMath(S,ev); }
+  if(timer && ev.s!==lastStep){ lastStep=ev.s; showCard(S,ev.n); if(P.math) updateMath(S,ev); }
   for(let i=sparks.length-1;i>=0;i--){ const p=sparks[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.12; p.life-=0.02; if(p.life<=0){ sparks.splice(i,1); continue; }
     g2.fillStyle=`hsla(${p.h},95%,75%,${p.life})`; g2.fillRect(p.x-2,p.y-2,4,4); }
   if(!timer){ g2.fillStyle="rgba(244,236,255,.8)"; g2.font="15px system-ui"; g2.textAlign="center"; g2.fillText(`Today's canon: ${S.id} · ${S.sym} = ${S.lam.toFixed(10)}`,W/2,H*0.42); }
