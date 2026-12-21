@@ -135,11 +135,11 @@
 // meter from residues, walk graph from the companion matrix when its entries are nonnegative.
 const FEATURED = {
   A006054: { name:"heptagon walks with two holds; grows like σ = 2.2469796…, the heptagon's long diagonal", c:[2n,1n,-1n], init:[0n,0n,1n],
-             adj:[[1,1,0],[1,1,1],[0,1,0]], sub:{a:"ab", b:"abc", c:"b"}, fold:7, meter:7, spots:["L","C","R"], sym:"σ", note:"long heptagon diagonal" },
+             adj:[[1,1,0],[1,1,1],[0,1,0]], sub:{a:"ab", b:"abc", c:"b"}, fold:7, spots:["L","C","R"], sym:"σ", note:"long heptagon diagonal" },
   A006053: { name:"heptagon walks with one hold; grows like ρ = 1.8019377…, the heptagon's short diagonal", c:[1n,2n,-1n], init:[0n,0n,1n],
-             adj:[[1,1,0],[1,0,1],[0,1,0]], sub:{a:"ab", b:"ac", c:"b"}, fold:7, meter:7, spots:["L","C","R"], sym:"ρ", note:"short heptagon diagonal" },
+             adj:[[1,1,0],[1,0,1],[0,1,0]], sub:{a:"ab", b:"ac", c:"b"}, fold:7, spots:["L","C","R"], sym:"ρ", note:"short heptagon diagonal" },
   A000045: { name:"Fibonacci numbers; grows like φ = 1.6180339…, the golden ratio", c:[1n,1n], init:[0n,1n],
-             adj:[[1,1],[1,0]], sub:{a:"ab", b:"a"}, fold:5, meter:5, spots:["L","R"], sym:"φ", note:"pentagon diagonal (golden ratio)" },
+             adj:[[1,1],[1,0]], sub:{a:"ab", b:"a"}, fold:5, spots:["L","R"], sym:"φ", note:"pentagon diagonal (golden ratio)" },
 };
 const SEQS = {};
 const NMAX = 600;
@@ -193,6 +193,28 @@ function fitRecurrence(t){ // smallest order k<=6 with rational coefficients mat
   }
   return null;
 }
+// Meter cascade: hidden rotation (Chebyshev) → modular period → complex-root oscillation → autocorrelation → 4.
+const igcd=(a,b)=>b?igcd(b,a%b):a;
+function findMeter(S, per){
+  if(S.rec){
+    const real=S.roots.filter(r=>Math.abs(r[1])<1e-9 && Math.abs(r[0]-Math.round(r[0]))>1e-6)
+                      .sort((a,b)=>Math.abs(b[0])-Math.abs(a[0]));
+    for(const r of real) for(const k of [0,1,-1,2,-2]){ const x=(r[0]-k)/2; if(Math.abs(x)>1) continue;
+      const t=Math.acos(x)/Math.PI;
+      for(let q=3;q<=12;q++){ const p=Math.round(t*q); if(p>0 && p<q && igcd(p,q)===1 && Math.abs(t-p/q)<1e-9)
+        return {q, why:`hidden rotation: root ${r[0].toFixed(5)} = ${k?k+" + ":""}2cos(${p===1?"":p}π/${q})`}; } }
+  }
+  for(const m of [2,3,5,4,7]){ const p=per(m); if(p>=3 && p<=12) return {q:p, why:`a(n) mod ${m} repeats every ${p}`}; }
+  if(S.rec){
+    const cx=S.roots.filter(r=>Math.abs(r[1])>1e-9).sort((a,b)=>C.abs(b)-C.abs(a))[0];
+    if(cx){ const P=Math.round(2*Math.PI/Math.abs(Math.atan2(cx[1],cx[0]))); if(P>=3 && P<=12) return {q:P, why:`complex root oscillates every ≈${P} terms`}; }
+  }
+  const x=S.terms.slice(0,Math.min(S.terms.length,200)).map(v=>Number(((v%12n)+12n)%12n));
+  if(x.length>=24){ const mu=x.reduce((a,b)=>a+b,0)/x.length, va=x.reduce((a,b)=>a+(b-mu)**2,0)||1; let best=0,bl=0;
+    for(let L=3;L<=12;L++){ let c=0; for(let i=0;i+L<x.length;i++) c+=(x[i]-mu)*(x[i+L]-mu); c/=va*(x.length-L)/x.length; if(c>best){ best=c; bl=L; } }
+    if(best>0.35) return {q:bl, why:`a(n) mod 12 correlates with itself at lag ${bl} (r = ${best.toFixed(2)})`}; }
+  return {q:4, why:"no structure found: common time"};
+}
 function profile(id, name, terms, offset, extra={}){
   const S={ id, name, terms, offset:offset||0, ...extra };
   const fit = extra.c ? { c: extra.c.map(x=>Q(x)), start:0 } : fitRecurrence(terms);
@@ -214,11 +236,11 @@ function profile(id, name, terms, offset, extra={}){
     for(let i=1;i<half.length;i++) r.push(Math.abs(Number(half[i])/Number(half[i-1])));
     S.lam = r.length ? Math.exp(r.reduce((a,x)=>a+Math.log(x||1),0)/r.length) : 1;
   }
-  // meter: period of a(n) mod 2, then mod 3, else 4
+  // residue periods (used by the meter cascade and the bass line)
   const per=m=>{ const r=S.terms.slice(0,Math.min(S.terms.length,240)).map(x=>Number(((x%BigInt(m))+BigInt(m))%BigInt(m)));
     for(let p=2;p<=12;p++){ const skip=Math.min(4,r.length-2*p); if(skip<0) break; let ok=true; for(let i=skip;i+p<r.length;i++) if(r[i]!==r[i+p]){ ok=false; break; } if(ok && r.length>=skip+2*p) return p; } return 0; };
   S.ground = per(2) || per(3) || 0;                       // residue period: drives the bass line
-  S.period = extra.meter || S.ground || 4; if(S.period<3) S.period*= S.period===2?2:3;   // beats per bar
+  const mt=findMeter(S, per); S.period=mt.q; S.meterWhy=mt.why;
   S.fold = S.fold || (S.period>=5?S.period:5);
   S.sym = S.sym || "λ"; S.note = S.note || (S.rec?"dominant root of the fitted recurrence":"average growth ratio");
   // walk graph: featured, or companion matrix when the recurrence has nonnegative integer coefficients
@@ -562,7 +584,7 @@ function updateMath(S,ev){
    `<div class="row">n = ${ev.n+S.offset} · a(n) = ${aStr.length>24?aStr.slice(0,10)+"…("+aStr.length+" digits)":aStr} · a(n)/a(n−1) = ${isNaN(ratio)?"—":f(ratio)}</div>`+
    (e!==null?`<div class="row">Binet remainder e(n) = ${e.toExponential(2)} → ${S.pisot?"inner voices resolve":"inner voices never resolve"}</div>`:"")+
    `<div class="row">Canon: voices play a(n−${P.unit}), a(n−${2*P.unit}), …${S.c?" weighted "+S.c.map(x=>+x.toFixed(3)).join(", ")+" (negative = inverted)":" (plain canon)"}</div>`+
-   `<div class="row">Meter: ${S.period}/4${S.meter?" (the polygon)":""}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
+   `<div class="row">Meter: ${S.period}/4 — ${S.meterWhy}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
    `<div class="row">Organ: ${P.organ? (organ.filter(v=>v.on).map(v=>noteName(v.midi)).join(" ")||"resting")+" · chord tones "+orgChord.map(pc=>noteName(degMidi(pc,57)).replace(/\d+$/,"")).join(" ") : "off"}</div>`+
    `<div class="row">Dancer: ${S.residueDance?"steps to the spot a(n) mod 3 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${S.period} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
 }
