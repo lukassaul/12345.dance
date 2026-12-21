@@ -39,6 +39,9 @@
   #enter input { width:200px; font:600 15px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:center; color:var(--ink);
                  background:rgba(0,0,0,.3); border:1px solid #4a3577; border-radius:8px; padding:5px 8px; }
   #enter button { border:0; border-radius:8px; padding:6px 12px; font-weight:800; cursor:pointer; background:var(--accent2); color:#14082b; }
+  #survey { font-size:12px; color:var(--dim); margin-top:2px; }
+  #survey b { color:#c9b8ff; font-weight:600; }
+  #between { font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace; color:#ffd36b; min-height:0; }
   #astat2 { font-size:12px; color:#ffb3d9; min-height:0; }
   #card .aid { font-size:14px; color:var(--dim); }
   #card .aid a { color:var(--accent2); font-size:12px; }
@@ -82,6 +85,8 @@
   <div id="enter"><label for="enterNum">ENTER SERIES NUMBER</label>
     <input id="enterNum" inputmode="numeric" placeholder="e.g. 45 or A000045" spellcheck="false"><button id="enterGo">GO ▶</button></div>
   <div class="aid"><span id="aorder" style="font-weight:700;margin-right:6px"></span><span id="aname"></span> <a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">oeis.org/A006054 ↗</a></div>
+  <div id="survey"></div>
+  <div id="between"></div>
   <div id="astat2"></div>
   <div id="ticker"></div>
   <div id="diffs"></div>
@@ -102,7 +107,12 @@
     </select>
     <label>Instrument <b id="loadV"></b></label>
     <select id="instr">
+      <option value="auto">auto (from the basis fingerprint)</option>
       <option value="harpsichord">harpsichord</option>
+      <option value="marimba">marimba</option>
+      <option value="pizzicato_strings">pizzicato strings</option>
+      <option value="vibraphone">vibraphone</option>
+      <option value="flute">flute</option>
       <option value="church_organ">church organ</option>
       <option value="choir_aahs">choir</option>
       <option value="string_ensemble_1">strings</option>
@@ -319,6 +329,7 @@ function profile(id, name, terms, offset, extra={}){
     S.roots=roots; S.dom=dom; S.lam=roots[dom][0]||C.abs(roots[dom]);
     S.others=roots.filter((_,i)=>i!==dom).map(C.abs);
     S.pisot=Math.abs(roots[dom][1])<1e-9 && S.lam>1 && S.others.every(m=>m<1);
+    S.coefC=coef;
     S.err = coef ? (n=>{ let e=[0,0]; roots.forEach((a,j)=>{ if(j!==dom) e=C.add(e,C.mul(coef[j],C.pow(a,n))); }); return e[0]; }) : null;
   } else {
     S.c=null; S.err=null; S.pisot=false; S.others=[];
@@ -331,7 +342,7 @@ function profile(id, name, terms, offset, extra={}){
     if(new Set(r.slice(4)).size<2) return 0;
     for(let p=2;p<=12;p++){ const skip=Math.min(4,r.length-3*p); if(skip<0) break; let ok=true; for(let i=skip;i+p<r.length;i++) if(r[i]!==r[i+p]){ ok=false; break; } if(ok && r.length>=skip+3*p) return p; } return 0; };
   S.ground = per(2) || per(3) || 0;                       // residue period: drives the bass line
-  if(!S.rec){ const h=fitHolonomic(S.terms); if(h){ S.holo=h; } }
+  if(!S.rec){ const h=fitHolonomic(S.terms.slice(0,120)); if(h){ S.holo=h; } }
   const mt=findMeter(S, per); S.period=mt.q; S.meterWhy=mt.why; S.meterP=mt.p||1;
   if(S.rec){ S.order=1; S.orderWhy="exact linear recurrence"; }
   else if(S.holo){ S.order=0.75; S.orderWhy=`polynomial-coefficient recurrence (order ${S.holo.r}, degree ${S.holo.d})`; }
@@ -353,8 +364,93 @@ function profile(id, name, terms, offset, extra={}){
     if(Object.values(sub).some(v=>!v)) sub=null; }
   if(sub){ let w="a"; while(w.length<4096) w=[...w].map(ch=>sub[ch]).join(""); S.word=w; }
   else S.word=S.terms.slice(0,512).map(x=>"abc"[Number(((x%3n)+3n)%3n)]).join("");
+  S.playLen = S.playLen || S.terms.length;
+  S.cont = buildContinuation(S);
+  S.fp = fingerprint(S); S.timbre = !S.fp ? "harpsichord" : S.fp.noise ? "pizzicato_strings" : TIMBRE[S.fp.best];
+  if(typeof SURVEY!=="undefined") attachSurvey(S);
   return S;
 }
+// ---------------------------------------------------------------- survey data, continuation, fingerprint
+// Survey index (copied into this site from lukassaul/oeis-analytic-continuation; see scripts/build_survey_json.py)
+let SURVEY=null;
+fetch("data/survey.json").then(r=>r.ok?r.json():null).then(j=>{ SURVEY=j; for(const S of Object.values(SEQS)) attachSurvey(S); cardKey=""; }).catch(()=>{});
+function attachSurvey(S){ if(!SURVEY||!S) return; const e=SURVEY.s[String(parseInt(S.id.slice(1)))];
+  S.survey= e ? {status:e[0], cls: e[1]>=0 ? SURVEY.classes[e[1]] : ""} : null; }
+const SURVEY_TEXT={f:"analytic continuation found by the survey", x:"no analytic continuation exists (proved in the survey)", n:"no continuation found in the survey", p:"not yet screened by the survey"};
+
+// log Gamma (Lanczos), real x > 0
+function lnGamma(x){ const g=7, c=[0.99999999999980993,676.5203681218851,-1259.1392167224028,771.32342877765313,-176.61502916214059,12.507343278686905,-0.13857109526572012,9.9843695780195716e-6,1.5056327351493116e-7];
+  if(x<0.5) return Math.log(Math.PI/Math.abs(Math.sin(Math.PI*x)))-lnGamma(1-x);
+  x-=1; let a=c[0]; const t=x+g+0.5; for(let i=1;i<9;i++) a+=c[i]/(x+i); return 0.5*Math.log(2*Math.PI)+(x+0.5)*Math.log(t)-t+Math.log(a); }
+const bigToNum=v=>{ const n=Number(v); return isFinite(n)?n:(v<0n?-Infinity:Infinity); };
+// Continuation a(x) for real x (array index), derived from the detected structure; null if we cannot derive one.
+function buildContinuation(S){
+  let f=null, why="";
+  if(S.rec && S.coefC){ f=x=>{ let e=[0,0]; S.roots.forEach((a,j)=>{ e=C.add(e,C.mul(S.coefC[j],C.pow(a,x))); }); return e[0]; }; why="Binet: a(x) = Re Σ cⱼ λⱼˣ"; }
+  else if(S.holo && S.holo.r===1 && S.holo.d<=2){
+    const d=S.holo.d, c=S.holo.c.map(([n,dd])=>Number(n)/Number(dd));
+    const q=c.slice(0,d+1), p=c.slice(d+1);           // p(n) a(n+1) + q(n) a(n) = 0
+    const roots=co=>{ if(co.length===2||Math.abs(co[2])<1e-12){ if(Math.abs(co[1])<1e-12) return Math.abs(co[0])<1e-12?null:{lead:co[0],r:[]}; return {lead:co[1],r:[-co[0]/co[1]]}; }
+      const [c0,c1,c2]=co, D=c1*c1-4*c2*c0; if(D<0) return null; return {lead:c2,r:[(-c1+Math.sqrt(D))/(2*c2),(-c1-Math.sqrt(D))/(2*c2)]}; };
+    const P_=roots(p), Q_=roots(q);
+    if(P_ && Q_){
+      let m0=0; while(m0<S.terms.length && S.terms[m0]===0n) m0++;
+      const a0=bigToNum(S.terms[m0]), ratio=-Q_.lead/P_.lead;
+      // a(m0+y) = a(m0) · ratio^y · Π Γ(m0+y−qr)/Γ(m0−qr) · Π Γ(m0−pr)/Γ(m0+y−pr)
+      const okArg=v=>v>0;
+      if(ratio>0 && Q_.r.every(r=>okArg(m0-r)) && P_.r.every(r=>okArg(m0-r))){
+        f=x=>{ const y=x-m0;
+          if([...Q_.r,...P_.r].some(r=>m0+y-r<=0)) return NaN;
+          let L=y*Math.log(ratio); Q_.r.forEach(r=>{ L+=lnGamma(m0+y-r)-lnGamma(m0-r); }); P_.r.forEach(r=>{ L-=lnGamma(m0+y-r)-lnGamma(m0-r); });
+          return a0*Math.exp(L); };
+        why="Gamma-function product from the recurrence a(n+1)/a(n) = −q(n)/p(n)"; }
+    }
+  }
+  if(!f) return null;
+  // sanity: must reproduce the integers it is meant to continue
+  for(const n of [2,5,9,14]){ if(n>=S.terms.length) break; const want=bigToNum(S.terms[n]), got=f(n);
+    if(!isFinite(want)) break; if(!(Math.abs(got-want)<=1e-6*Math.max(1,Math.abs(want)))) return null; }
+  return {f,why};
+}
+
+// Basis fingerprint, following the fitting survey's protocol (v0.2.0-dev): 0–2 natural logs, budget min(16, floor(N/4)),
+// fixed-basis reconstruction in seven families. Lower relative error = the basis captures the sequence better.
+const BASES=["chebyshev","real_fourier","dct2","walsh","haar","hermite","cubic_spline"];
+const BASE_NAME={chebyshev:"Chebyshev",real_fourier:"Fourier",dct2:"DCT",walsh:"Walsh",haar:"Haar",hermite:"Hermite",cubic_spline:"spline"};
+const TIMBRE={chebyshev:"church_organ", hermite:"choir_aahs", cubic_spline:"flute", real_fourier:"string_ensemble_1", dct2:"vibraphone", walsh:"harpsichord", haar:"marimba"};
+const INSTR_NAME={pizzicato_strings:"pizzicato strings",harpsichord:"harpsichord",church_organ:"church organ",choir_aahs:"choir",string_ensemble_1:"strings",flute:"flute",vibraphone:"vibraphone",marimba:"marimba"};
+function bigLog(v){ if(v<=0n) return NaN; const s=v.toString(); return s.length<16?Math.log(Number(v)):Math.log(Number(s.slice(0,15)))+(s.length-15)*Math.LN10; }
+function projResidual(y,vecs){ // modified Gram–Schmidt projection; returns relative residual norm
+  const Q=[]; for(const v0 of vecs){ let v=v0.slice(); for(const q of Q){ const d=v.reduce((a,x,i)=>a+x*q[i],0); v=v.map((x,i)=>x-d*q[i]); }
+    const n=Math.hypot(...v); if(n>1e-9) Q.push(v.map(x=>x/n)); }
+  let r=y.slice(); for(const q of Q){ const d=r.reduce((a,x,i)=>a+x*q[i],0); r=r.map((x,i)=>x-d*q[i]); }
+  return Math.hypot(...r)/(Math.hypot(...y)||1); }
+function walshRows(N){ let H=[[1]]; while(H.length<N) H=H.flatMap(r=>[[...r,...r],[...r,...r.map(x=>-x)]]);
+  const sc=r=>r.reduce((a,x,i)=>a+(i&&x!==r[i-1]?1:0),0); return H.sort((a,b)=>sc(a)-sc(b)); }
+function haarRows(N){ const rows=[Array(N).fill(1)]; for(let s=1;s<N;s*=2){ const w=N/s; for(let k=0;k<s;k++){ const r=Array(N).fill(0); for(let i=0;i<w;i++) r[k*w+i]= i<w/2?1:-1; rows.push(r); } } return rows; }
+function bspline(t,i,K,N){ const h=(N-1)/Math.max(1,K-3), u=(t/h)-(i-1)+2; const b=u=>{ u=Math.abs(u-2); return u<1?(4-6*u*u+3*u*u*u)/6: u<2?Math.pow(2-u,3)/6:0; }; return b(u); }
+function fingerprint(S){
+  let vals=S.terms.slice(0,Math.min(65,S.terms.length)); let N=vals.length; if(N<17) return null;
+  let y, pre=0;
+  if(vals.every(v=>v>0n)){ y=vals.map(bigLog); pre=1; if(y.every(v=>v>1)){ y=y.map(Math.log); pre=2; } } else y=vals.map(bigToNum);
+  if(!y.every(isFinite)) return null;
+  y=y.slice(1).map((v,i)=>v-y[i]);                    // texture: the jumps of the preprocessed sequence
+  const N0=N; N=y.length;
+  const mu=y.reduce((a,b)=>a+b,0)/N; y=y.map(v=>v-mu);
+  if(Math.hypot(...y)<1e-9){ const err={}; BASES.forEach(b=>err[b]=0); return {err,best:"chebyshev",pre,K:0,N,flat:true}; }   // perfectly regular texture
+  const K=Math.min(16,Math.floor(N/4)), xs=y.map((_,n)=>-1+2*n/(N-1)), N2=1<<Math.floor(Math.log2(N)), y2=y.slice(0,N2);
+  const err={};
+  err.chebyshev=projResidual(y,[...Array(K)].map((_,k)=>xs.map(x=>Math.cos(k*Math.acos(Math.max(-1,Math.min(1,x)))))));
+  err.real_fourier=projResidual(y,[...Array(K)].map((_,k)=>y.map((_,n)=>{ const f=Math.ceil(k/2); return k===0?1: k%2? Math.cos(2*Math.PI*f*n/N): Math.sin(2*Math.PI*f*n/N); })));
+  err.dct2=projResidual(y,[...Array(K)].map((_,k)=>y.map((_,n)=>Math.cos(Math.PI*(n+0.5)*k/N))));
+  err.walsh=projResidual(y2,walshRows(N2).slice(0,K));
+  err.haar=projResidual(y2,haarRows(N2).slice(0,K));
+  const hx=xs.map(x=>x*3.5); err.hermite=projResidual(y,[...Array(K)].map((_,k)=>hx.map(x=>{ let h0=1,h1=2*x; if(k===0) return Math.exp(-x*x/2); for(let j=1;j<k;j++){ [h0,h1]=[h1,2*x*h1-2*j*h0]; } return h1*Math.exp(-x*x/2)/Math.sqrt(Math.pow(2,k)*Math.exp(lnGamma(k+1))); })));
+  err.cubic_spline=projResidual(y,[...Array(K)].map((_,i)=>y.map((_,n)=>bspline(n,i,K,N))));
+  const best=BASES.reduce((a,b)=>err[b]<err[a]?b:a,BASES[0]);
+  return {err,best,pre,K,N,noise:(1-err[best])<0.25};   // no basis captures a quarter of the texture: noise-like
+}
+
 for(const [id,f] of Object.entries(FEATURED)) SEQS[id]=profile(id,f.name,null,0,f);
 
 // fetching: the OEIS's own data mirror on GitHub (github.com/oeis/oeisdata, readable from any page),
@@ -366,7 +462,10 @@ function parseSeqFile(txt){ let data="", name="", offset="0";
     if("STU".includes(m[1])) data+=m[2].trim(); else if(m[1]==="N" && !name) name=m[2].trim(); else if(m[1]==="O") offset=m[2].trim(); }
   return data ? {data:data.replace(/,+$/,""), name, offset} : null; }
 async function fetchSeq(id){
-  try{ const r=await fetch(`${OEISDATA}${id.slice(0,4)}/${id}.seq`); if(r.ok){ const rec=parseSeqFile(await r.text()); if(rec) return rec; } }catch(e){}
+  try{ const r=await fetch(`${OEISDATA}${id.slice(0,4)}/${id}.seq`);
+    if(r.ok){ const rec=parseSeqFile(await r.text());
+      if(rec){
+        return rec; } } }catch(e){}
   const api=`https://oeis.org/search?q=id:${id}&fmt=json`;
   const tries=[`data/${id}.json`, api]; if(PROXY) tries.push(PROXY+encodeURIComponent(api));
   for(const url of tries){ try{ const r=await fetch(url); if(!r.ok) continue; const j=await r.json();
@@ -381,13 +480,16 @@ async function loadSeq(raw){
     $("astat2").textContent=`Fetching ${id} from the OEIS…`;
     try{ const rec=await fetchSeq(id); const terms=rec.data.split(",").map(x=>BigInt(x.trim()));
       if(terms.length<6) throw new Error("too few terms");
-      SEQS[id]=profile(id,rec.name||id,terms,parseInt(String(rec.offset||"0").split(",")[0])||0);
+      // analyse the long b-file when it agrees with the data line; play the data line's length
+      const long= rec.bterms && rec.bterms.length>terms.length && terms.every((v,i)=>rec.bterms[i]===v) ? rec.bterms : terms;
+      SEQS[id]=profile(id,rec.name||id,long,parseInt(String(rec.offset||"0").split(",")[0])||0,{playLen:terms.length});
       const o=document.createElement("option"); o.value=id; o.textContent=`${id} · ${ (rec.name||"").slice(0,32) }`; $("seq").appendChild(o);
     }catch(e){ $("astat2").innerHTML=`Couldn't load ${id} here (press NEXT to keep going). <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return false; }
   }
   $("astat2").textContent=""; $("seq").value=id; location.hash=id; readKnobs(); walk=null; cardKey=""; showCard(SEQS[id],0);
-  mIdx=0; lastNote=-1; organAllOff(); return true;
+  mIdx=0; lastNote=-1; organAllOff(); if(ctx) preload(P.instr); return true;
 }
+
 
 // ---------------------------------------------------------------- knobs
 const $=id=>document.getElementById(id);
@@ -398,13 +500,13 @@ function readKnobs(){
   P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
   P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.laban=$("labanOn").checked; P.bg=$("bgOn").checked;
-  P.math=$("showMath").checked; P.raw=$("raw").checked; P.instr=$("instr").value;
+  P.math=$("showMath").checked; P.raw=$("raw").checked; P.instrSel=$("instr").value; P.instr= P.instrSel==="auto" ? (SEQS[P.seq]&&SEQS[P.seq].timbre||"harpsichord") : P.instrSel;
   P.organ=$("organ").checked; P.orgV=+$("orgV").value; P.orgM=+$("orgM").value; P.orgS=$("orgS").value;
   $("orgVV").textContent=P.orgV; $("orgMV").textContent=P.orgM;
   const S=SEQS[P.seq]; const maxV=S.c?S.c.length+1:4;
   P.loop=$("loop").checked; $("terms").disabled=!P.loop;
   $("terms").max=Math.min(256,S.terms.length-1); if(P.terms>S.terms.length-1){ P.terms=S.terms.length-1; $("terms").value=P.terms; }
-  if(!P.loop) P.terms=S.terms.length;                    // no loop: the whole listed sequence, then the piece ends $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
+  if(!P.loop) P.terms=Math.min(S.terms.length, S.playLen||S.terms.length);                    // no loop: the whole listed sequence, then the piece ends $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
   $("bpmV").textContent=P.bpm; $("voicesV").textContent=P.voices; $("unitV").textContent=P.unit;
   $("termsV").textContent=P.loop?P.terms:"off";
   $("math").style.display=P.math?"block":"none";
@@ -452,18 +554,20 @@ function loadStatus(){ if(!P.instr){ $("loadV").textContent=""; return; } let ok
   if(!tot){ $("loadV").textContent=""; return; }
   $("loadV").textContent= ok===tot?"":(fail===tot?"samples unavailable, using synth":`loading ${ok}/${tot}`); }
 function preload(inst){ freeSamples(); if(!inst||!ctx) return; for(let m=57;m<=81;m++) loadSample(inst,m); loadStatus(); }  // the rest load when first played
-function sampled(t,midi,dur,gain){
+function sampled(t,midi,dur,gain,curve){
   if(!P.instr) return false; const buf=sampleCache[P.instr+":"+midi]; if(!(buf instanceof AudioBuffer)){ if(!buf && midi>=24 && midi<=108) loadSample(P.instr,midi); return false; }
   const src=ctx.createBufferSource(), g=ctx.createGain(); src.buffer=buf; src.connect(g);
   const peak=Math.max(gain*1.7,0.0002), sus=SUSTAINED[P.instr], end=sus?t+dur:t+Math.max(dur,0.9);
   g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+(sus?0.04:0.004));
   if(sus){ g.gain.setValueAtTime(peak,end); } g.gain.exponentialRampToValueAtTime(0.0001,end+(sus?0.18:0.25));
+  if(curve) src.playbackRate.setValueCurveAtTime(Float32Array.from(curve,m=>Math.pow(2,(m-midi)/12)),t,dur);
   g.connect(master); g.connect(revSend); src.start(t); src.stop(end+0.3); return true; }
 function env(g,t,peak,dur){ g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(peak,0.0002),t+0.006); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); }
-function note(t,midi,dur,gain,kind){
-  if(kind!=="inner" && sampled(t,midi,dur,gain)) return;
+function note(t,midi,dur,gain,kind,curve){
+  if(kind!=="inner" && sampled(t,midi,dur,gain,curve)) return;
   const o=ctx.createOscillator(), g=ctx.createGain(); o.frequency.value=440*Math.pow(2,(midi-69)/12);
   o.type= kind==="lead"?"sawtooth": kind==="inner"?"sine": "triangle";
+  if(curve) o.frequency.setValueCurveAtTime(Float32Array.from(curve,m=>440*Math.pow(2,(m-69)/12)),t,dur);
   let out=o;
   if(o.type==="sawtooth"){ const lp=ctx.createBiquadFilter(); lp.type="lowpass"; lp.frequency.setValueAtTime(3400,t); lp.frequency.exponentialRampToValueAtTime(700,t+dur); o.connect(lp); out=lp; }
   out.connect(g); env(g,t,gain,dur); g.connect(master); g.connect(revSend); o.start(t); o.stop(t+dur+0.05);
@@ -615,11 +719,11 @@ function endPiece(t){
   clearInterval(timer); timer=null; const tEnd=Math.max(t,ctx.currentTime)+1.2;
   organ.forEach(v=>{ if(v.node){ v.node.release(tEnd); v.node=null; } v.on=false; v.midi=null; });
   $("play").textContent="▶ Play again"; queue.push({type:"note",t:tEnd,n:Math.max(0,mIdx-1),a:SEQS[P.seq].terms[Math.max(0,mIdx-1)],d:4,diss:0,end:true});
-  setTimeout(()=>{ $("astat2").textContent=`Fin — all ${SEQS[P.seq].terms.length} listed terms of ${P.seq}. Press NEXT for the next sequence.`; }, Math.max(0,(tEnd-ctx.currentTime)*1000));
+  setTimeout(()=>{ $("astat2").textContent=`Fin — all ${P.terms} listed terms of ${P.seq}. Press NEXT for the next sequence.`; }, Math.max(0,(tEnd-ctx.currentTime)*1000));
 }
 function scheduleTick(t){
   const S=SEQS[P.seq], td=tickDur();
-  const done = S.free ? (free && free.voices[0].idx>=S.terms.length) : (mIdx>=S.terms.length && T>=melTick);
+  const done = S.free ? (free && free.voices[0].idx>=P.terms) : (mIdx>=P.terms && T>=melTick);
   if(!P.loop && done){ endPiece(t); return; }
   if(S.free){ scheduleFree(t,S,td); return; }
   if(T===0 || T-barStart>=4*barBeats){ barStart=T; barBeats=barLength(S,beatCount); barNo++; }
@@ -648,7 +752,7 @@ function scheduleTick(t){
     else if(ch==="b") noiseHit(t,0.12,0.13*v,"bandpass",1800,0.8);
     else noiseHit(t,0.22,0.2*v,"highpass",6000); }
   if(T>=melTick){
-    const n=mIdx%P.terms, a=S.terms[n];
+    const n=mIdx%P.terms, a=S.terms[n]; let glide=null;
     let d= P.raw ? 2 : chooseDur(S,n); const room=roomLeft(S,pos); if(!P.raw && d>room) d=room;
     const w=P.accents?0.35+0.75*metric(S,pos):0.7, vel=w*(d>=4?1.1:1)*(pos===0?1.25:1);
     const breath= !P.raw && pos+d>=4*barBeats ? 0.55 : 1.05;   // the note before the 1 is shortened: the phrase breathes
@@ -656,7 +760,14 @@ function scheduleTick(t){
     else {
       const deg=modB(a,P.mod), len=d*td;
       orgHist.push({deg,d,T});
-      note(t,degMidi(deg,69),len*breath,0.27*vel,"lead");
+      glide=null;
+      if(S.cont && S.survey && S.survey.status==="f" && n%10===9 && n+1<P.terms && d>=2){
+        const a0=bigToNum(a), a1=bigToNum(S.terms[n+1]), p0=degMidi(deg,69), p1=degMidi(modB(S.terms[n+1],P.mod),69);
+        if(isFinite(a0)&&isFinite(a1)&&a1!==a0){ const xs=[...Array(33)].map((_,i)=>n+i/32), vs=xs.map(x=>S.cont.f(x));
+          if(vs.every(isFinite)){ const curve=vs.map(v=>p0+(p1-p0)*Math.max(-0.6,Math.min(1.6,(v-a0)/(a1-a0))));
+            glide={n, samples:[0.25,0.5,0.75].map(f=>[n+f+S.offset, S.cont.f(n+f)])};
+            note(t,p0,len*breath,0.27*vel,"lead",curve); } } }
+      if(!glide) note(t,degMidi(deg,69),len*breath,0.27*vel,"lead");
       if(pos===0) note(t,degMidi(deg,69)-12,len*breath,0.14*vel,"voice");   // downbeat doubled an octave below
       if(P.voices<2 || d<2){ const [gd,gl]=gestureFrom(deg,lastArm.r); laban("rArm",t,len,gd,gl); laban("lArm",t,len,MIRROR[gd],gl); lastArm.r=lastArm.l=deg; }
       if(d>=2){ const cs=S.c||[1,1,1], maxC=Math.max(...cs.map(Math.abs))||1;
@@ -668,7 +779,7 @@ function scheduleTick(t){
       { const hd= lastDiss>0.15 ? (n%2?3:4) : 0; if(hd!==lastHead){ laban("head",t,len,hd,1); lastHead=hd; } }
       if(P.inner && lastDiss>0.03) note(t,degMidi(deg,69)+1,len,0.11*lastDiss,"inner");
     }
-    queue.push({type:"note",t,n,a,d,diss:lastDiss});
+    queue.push({type:"note",t,n,a,d,diss:lastDiss,glide});
     melTick=T+d; mIdx++;
   }
   T++;
@@ -796,6 +907,20 @@ function drawMeter(S,ev){
   const sig = S.period ? `${B}/4 = ${gs.join("+")}` : `additive bar of ${B} = ${gs.join("+")}`;
   g2.fillText(`${sig} · bar ${Math.max(1,(ev.bar??0)+1)}, ${S.period?`bass root moves ${p} of ${q} scale steps each bar`:""}`, cx-128, cy+22);
   g2.fillStyle="rgba(244,236,255,.6)"; g2.fillText(S.meterWhy, cx-128, cy+38);
+  g2.restore(); drawFingerprint(S,cx+250,cy);
+}
+// basis fingerprint: reconstruction error per basis (shorter bar = better fit); the best one picks the timbre
+function drawFingerprint(S,x0,cy){
+  if(!S.fp || x0+120>W-280) return; const fp=S.fp, bw=12, maxH=46, base=cy+20;
+  g2.save(); g2.font="9px system-ui"; g2.textAlign="center";
+  BASES.forEach((b,i)=>{ const e=Math.min(1,fp.err[b]), h=Math.max(2,(1-e)*maxH), x=x0+i*(bw+5), best=b===fp.best && !fp.noise;
+    g2.fillStyle= best?"#ffd36b":"rgba(185,168,216,.5)"; g2.fillRect(x,base-h,bw,h);
+    g2.save(); g2.translate(x+bw/2,base+4); g2.rotate(Math.PI/3); g2.textAlign="left"; g2.fillStyle=best?"#ffd36b":"rgba(244,236,255,.55)"; g2.fillText(BASE_NAME[b],0,0); g2.restore(); });
+  g2.textAlign="left"; g2.fillStyle="rgba(244,236,255,.8)"; g2.font="11px system-ui";
+  const inst = P.instrSel==="auto" ? `timbre: ${INSTR_NAME[S.timbre]||S.timbre}` : "timbre: set by hand";
+  g2.fillText(`basis fit · ${inst}`, x0, cy-34);
+  g2.fillStyle="rgba(244,236,255,.55)";
+  g2.fillText(fp.flat?"perfectly regular jumps": fp.noise?`noise-like (no basis fits)`:`best: ${BASE_NAME[fp.best]} ${(100*(1-fp.err[fp.best])).toFixed(0)}%`, x0, cy-21);
   g2.restore();
 }
 // Laban staff (simplified symbols): read bottom to top; the top line is now and the past scrolls down
@@ -840,6 +965,11 @@ function showCard(S,n){
   const key=S.id+":"+n; if(key===cardKey) return; cardKey=key;
   $("alink").textContent="oeis.org/"+S.id+" ↗"; $("alink").href=$("alink2").href="https://oeis.org/"+S.id; $("aname").textContent=S.name.length>110?S.name.slice(0,108)+"…":S.name;
   if(document.activeElement!==$("cur") && navId===S.id) $("cur").value=S.id;
+  { const sv=S.survey, parts=[];
+    if(sv && sv.cls) parts.push(`class: <b>${sv.cls.replace(/</g,"&lt;")}</b>`);
+    if(sv) parts.push(SURVEY_TEXT[sv.status]+(sv.status==="f"? (S.cont?` — hear it on every 10th note (${S.cont.why})`:" — formula not derivable here, so no glide"):""));
+    else if(SURVEY && parseInt(S.id.slice(1))<=10000) parts.push(SURVEY_TEXT.p);
+    $("survey").innerHTML=parts.join(" · "); }
   $("aorder").textContent=`order ${S.order.toFixed(2)}`; $("aorder").style.color=`hsl(${Math.round(120*S.order)},80%,65%)`;
   const T=S.terms, lo=Math.max(0,n-4), hi=Math.min(T.length-1,n+4);
   let h=""; for(let m=lo;m<=hi;m++) h+=`<span class="${m===n?"now":""}" title="a(${m+S.offset})">${fmtBig(T[m])}</span>`; $("ticker").innerHTML=h;
@@ -860,7 +990,7 @@ $("enterGo").onclick=enterGo; $("enterNum").addEventListener("keydown",e=>{ if(e
 const MAX_A=390000;
 $("rand").onclick=async()=>{ for(let k=0;k<6;k++){ const id="A"+String(1+Math.floor(Math.random()*MAX_A)).padStart(6,"0"); if(await loadSeq(id)) return; } };
 $("cur").addEventListener("keydown",e=>{ if(e.key==="Enter"){ loadSeq($("cur").value); $("cur").blur(); } });
-$("seq").addEventListener("input",()=>{ navId=P.seq; $("cur").value=P.seq; location.hash=P.seq; $("astat2").textContent=""; });
+$("seq").addEventListener("input",()=>{ if(ctx) preload(P.instr); navId=P.seq; $("cur").value=P.seq; location.hash=P.seq; $("astat2").textContent=""; });
 if(/^#A?\d{1,6}$/i.test(location.hash)) setTimeout(()=>loadSeq(location.hash.slice(1)),0);   // after the page has finished setting up
 function updateMath(S,ev){
   const f=v=>v.toFixed(8);
@@ -897,7 +1027,9 @@ function frame(){
   if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog)); if(P.laban) drawLaban(S);
     if(!idle && ev.beat!==lastStep){ lastStep=ev.beat; const cnt=ev.down?22:ev.kick?12:4;
       for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
-  if(curNote && timer && curNote.n!==lastNote){ lastNote=curNote.n; showCard(S,curNote.n); if(P.math) updateMath(S,{...ev,...curNote}); }
+  if(curNote && timer && curNote.n!==lastNote){
+    $("between").textContent = curNote.glide ? "between the integers: "+curNote.glide.samples.map(([x,v])=>`a(${x.toFixed(2)}) ≈ ${Math.abs(v)<1e6?v.toFixed(3):v.toPrecision(5)}`).join("   ") : "";
+    lastNote=curNote.n; showCard(S,curNote.n); if(P.math) updateMath(S,{...ev,...curNote}); }
   for(let i=sparks.length-1;i>=0;i--){ const p=sparks[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.12; p.life-=0.02; if(p.life<=0){ sparks.splice(i,1); continue; }
     g2.fillStyle=`hsla(${p.h},95%,75%,${p.life})`; g2.fillRect(p.x-2,p.y-2,4,4); }
   if(!timer){ g2.fillStyle="rgba(244,236,255,.8)"; g2.font="15px system-ui"; g2.textAlign="center"; g2.fillText(`${S.id} · ${S.sym} = ${S.lam.toFixed(10)} · press Play`,W/2,H*0.62); }
