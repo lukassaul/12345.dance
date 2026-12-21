@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>About · 12345.dance</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}]})"></script>
+<style>
+  :root { --bg:#120a24; --ink:#f4ecff; --dim:#b9a8d8; --accent:#ff5fd2; --accent2:#5fe3ff; --panel:rgba(30,18,58,.7); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(1200px 600px at 70% -10%, #2a1650 0%, var(--bg) 60%); color:var(--ink);
+         font:17px/1.65 Georgia, "Iowan Old Style", serif; }
+  main { max-width:760px; margin:0 auto; padding:48px 22px 80px; }
+  h1 { font:800 40px/1.1 system-ui,-apple-system,Segoe UI,sans-serif; margin:0 0 6px; }
+  h1 span { color:var(--accent); }
+  .tag { color:var(--dim); font-style:italic; margin:0 0 34px; }
+  h2 { font:800 22px/1.25 system-ui,-apple-system,Segoe UI,sans-serif; margin:44px 0 10px; color:var(--accent2); }
+  h3 { font:700 17px system-ui,-apple-system,Segoe UI,sans-serif; margin:26px 0 6px; }
+  a { color:var(--accent2); }
+  table { border-collapse:collapse; width:100%; font-size:15px; margin:14px 0; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid rgba(255,255,255,.12); vertical-align:top; }
+  th { font-family:system-ui,sans-serif; font-size:13px; color:var(--dim); text-transform:uppercase; letter-spacing:1px; }
+  .box { background:var(--panel); border:1px solid rgba(255,255,255,.12); border-radius:14px; padding:14px 18px; margin:18px 0; }
+  .back { display:inline-block; margin-bottom:28px; font:700 14px system-ui,sans-serif; text-decoration:none; padding:8px 16px; border-radius:999px;
+          background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#14082b; }
+  .madness { border-left:3px solid var(--accent); padding-left:16px; }
+  footer { color:var(--dim); font-size:14px; margin-top:56px; }
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="./">◀ back to the dance floor</a>
+<h1>12345<span>.dance</span></h1>
+<p class="tag">Oh He Is! — our methods, and our madness</p>
+
+<p>Every integer sequence in the <a href="https://oeis.org">On-Line Encyclopedia of Integer Sequences</a> gets a piece of music, a dancer and a stage. Nothing is decorative: every note, accent, step and arm gesture is computed from the sequence itself, so that what you hear and see is an honest portrait of its structure. A sequence with a beautiful generator sounds like Bach. A sequence with no generator we can find sounds like the noise it is.</p>
+
+<h2>The one rule</h2>
+<div class="box">Every musical device must correspond to a mathematical structure in the sequence. There are no default meters, no stock chord progressions and no "add a beat" buttons. Plain value-to-note sonification, which we call karaoke, is available only behind a knob labelled <em>Raw</em>.</div>
+
+<h2>Where the numbers come from</h2>
+<p>Terms, names and offsets are read live from the OEIS's own data mirror, <a href="https://github.com/oeis/oeisdata">github.com/oeis/oeisdata</a>. Every page links back to its entry on oeis.org. The OEIS was founded by N. J. A. Sloane and is maintained by its volunteer editors and the OEIS Foundation; this site is an unofficial fan project, made with gratitude.</p>
+
+<h2>Step 1: how much order is there?</h2>
+<p>Each sequence gets an <strong>order score</strong> between 0 and 1, shown in colour next to its name.</p>
+<table>
+<tr><th>Order</th><th>What we found</th><th>What it earns</th></tr>
+<tr><td>1.00</td><td>An exact linear recurrence $a_n = c_1 a_{n-1} + \dots + c_k a_{n-k}$, fitted in exact rational arithmetic (order up to 6) and checked against every listed term</td><td>Meter, canon, chorale, diatonic melody</td></tr>
+<tr><td>0.75</td><td>A holonomic recurrence with polynomial coefficients, such as Catalan's $(n+2)\,C_{n+1} = (4n+2)\,C_n$</td><td>Meter, often with bars of varying length</td></tr>
+<tr><td>0.60</td><td>Periodic residues, or a periodicity in the jumps that beats all of 200 shuffled copies of the sequence</td><td>Meter</td></tr>
+<tr><td>&lt; 0.60</td><td>Only weak statistical structure (how well each residue predicts the next one)</td><td>Free time: no bars, chromatic, independent voices</td></tr>
+</table>
+
+<h2>Step 2: the meter</h2>
+<p>We look for the meter in the algebra, in this order, and stop at the first answer between 3 and 12 beats.</p>
+<h3>Hidden rotation</h3>
+<p>If a root of the characteristic polynomial has the form $\lambda = k + 2\cos\frac{p\pi}{q}$ for a small integer $k$, the sequence secretly rotates in steps of $\pi/q$, and the bar has $q$ beats. This is where the polygons come from:</p>
+$$\varphi = 2\cos\tfrac{\pi}{5}\ \Rightarrow\ 5/4, \qquad \rho = 2\cos\tfrac{\pi}{7}\ \Rightarrow\ 7/4, \qquad \sigma = 1 + 2\cos\tfrac{2\pi}{7}\ \Rightarrow\ 7/4,$$
+<p>and the silver ratio $1+\sqrt2 = 1 + 2\cos\frac{\pi}{4}$ gives Pell numbers a bar of 4. The dial under the card shows this rotation: its hand turns $2\pi p/q$ per beat and traces the star polygon $\{q/p\}$ across each bar. The bass root follows the same rotation from bar to bar, so you can hear it too.</p>
+<h3>Then, in order</h3>
+<ol>
+<li><strong>Modular period:</strong> a linear recurrence is eventually periodic mod $m$; we try $m = 2, 3, 5, 4, 7$.</li>
+<li><strong>Oscillation:</strong> the largest complex root $re^{i\theta}$ makes the sequence wobble every $2\pi/\theta$ terms.</li>
+<li><strong>Echoing jumps:</strong> autocorrelation of the detrended jumps, accepted only at 99% significance against shuffles.</li>
+<li><strong>Additive meter:</strong> no fixed period, so the 1 falls wherever the sequence marks a boundary, such as a jump above its running average, or the rarer residue class mod a small prime. For Catalan the 1 lands on the odd terms, which by Kummer's theorem sit at $n = 2^k - 1$, so the bars double in length.</li>
+</ol>
+<p>Bars are grouped in twos and a three ($7 = 2+2+3$, $5 = 2+3$), and a single drum marks the 1. No other percussion is needed.</p>
+
+<h2>Step 3: the music</h2>
+<h3>Melody and rhythm</h3>
+<p>The melody plays $a(n) \bmod 7$ on a diatonic scale (or mod 12 chromatically, for disordered sequences). Each note is a 16th, an 8th or a quarter, depending on how far it leaps compared with the sequence's average leap: small steps become running 16ths, big leaps get room to breathe. While a term's growth ratio $a_n/a_{n-1}$ is still far from its limit, it gets a quarter note, which gives every piece an opening statement that settles as the sequence locks onto its growth constant. Notes never cross a beat-group boundary, so the downbeat is always freshly struck.</p>
+<h3>The canon <em>is</em> the recurrence</h3>
+<p>The recurrence $a_n = 2a_{n-1} + a_{n-2} - a_{n-3}$ says each term is built from three delayed copies of the past. So we play exactly that: voices enter at delays of one, two and three steps, weighted by the coefficients, and a voice with a negative coefficient is played upside down. The harmony sounding at each moment is the computation of the next term.</p>
+<h3>Binet's inner voices, and why Pisot matters</h3>
+<p>Write $a_n = c_1\lambda_1^n + c_2\lambda_2^n + c_3\lambda_3^n$. The dominant term is the theme; the others are a dissonant inner voice. If every other root lies inside the unit circle, $\lambda_1$ is a <strong>Pisot number</strong>, and that dissonance fades away exactly as $\lambda_1^n$ approaches whole numbers. If not, it never resolves. The heptagon's long diagonal $\sigma$ is Pisot; its short diagonal $\rho$ is not, because its conjugate $-1.247$ lies outside the unit circle. You can hear the difference.</p>
+<h3>The organ chorale</h3>
+<p>The organ plays a slow harmony averaged over the last couple of bars: a pitch histogram weighted by duration and fading with time, whose top three pitch classes form the chord. Each organ voice holds while its note still belongs to the chord and otherwise steps to the nearest chord tone. Each voice also aims to sound about half the time, entering and leaving at group starts, with time constants that keep the voices from switching together.</p>
+<h3>Free time</h3>
+<p>A sequence without a generator gets no bars and no drum. The gap before each note is the size of its jump compared with the local average jump, so the primes play their own prime gaps. The voices run on independent clocks and the organ holds clusters. It is supposed to sound like cacophony, and it does.</p>
+
+<h2>Step 4: the dance</h2>
+<p>The dancer is animated from a <strong>Labanotation</strong> score, Rudolf Laban's 1928 system for writing movement, which the music generates as it plays. It scrolls on the left, read from bottom to top. We use a core subset: nine directions, three levels (shading: filled for low, a dot for middle, stripes for high) and symbol length for duration.</p>
+<table>
+<tr><th>Column</th><th>Driven by</th></tr>
+<tr><td>Steps</td><td>A walk on the sequence's own graph: the companion matrix, when its entries are nonnegative. For the heptagon, A006054(7) = 56 is literally the number of possible 7-step routines between the end spots, and each bar dances one of them.</td></tr>
+<tr><td>Right arm</td><td>Canon voice 1: contour sets the level, scale degree sets the direction</td></tr>
+<tr><td>Left arm</td><td>Canon voice 2, laterally mirrored when its coefficient is negative: the inverted voice danced as a mirror image</td></tr>
+<tr><td>Torso</td><td>The organ chorale's chord root</td></tr>
+<tr><td>Head</td><td>The Binet inner voice: turned away while it is dissonant, facing front once it resolves</td></tr>
+</table>
+<p>The stage has as many locations as the structure needs, spaced one stride apart, and the dancer walks between them at a steady pace.</p>
+
+<h2>Step 5: the stage</h2>
+<p>Behind the dancer, nested star polygons with the sequence's symmetry inflate by its growth constant once per bar. The card at the top shows the terms and their difference table, with the diagonal that produces the current term in bold. The strip along the bottom shows $a(n) \bmod 12$ as colour.</p>
+
+<h2 class="madness">The madness</h2>
+<div class="madness">
+<p>It started with a simple question: why does $\sin\frac{\pi}{5}$ have a tidy formula while $\sin\frac{\pi}{7}$ needs the imaginary unit? The answer is that real square roots can halve any angle, but trisecting one needs the cube root of a complex number. That led us to the heptagon's two golden ratios, $\rho$ and $\sigma$, their multiplication table
+$$\rho^2 = 1+\sigma,\qquad \rho\sigma = \rho+\sigma,\qquad \sigma^2 = 1+\rho+\sigma,$$
+two Fibonacci-like sequences, a Binet formula with $7$ in place of $\sqrt5$, Ramanujan's cube roots, origami, Bach, and the discovery that only one of the two heptagonal ratios is Pisot. Then we wondered what all of it would sound like, and what it would look like if it danced.</p>
+<p>We later found that the OEIS entry for the Fibonacci numbers begins with Knuth's note that Indian scholars had studied these numbers long before Fibonacci, counting rhythms made of one-beat and two-beat notes. Integer sequences were dancing before they had a name.</p>
+</div>
+
+<h2>Credits</h2>
+<p>Sequence data: the <a href="https://oeis.org">OEIS®</a>, founded by N. J. A. Sloane, via <a href="https://github.com/oeis/oeisdata">oeis/oeisdata</a>; please follow the <a href="https://oeis.org/wiki/The_OEIS_End-User_License_Agreement">OEIS end-user license</a> when reusing its content. Instrument samples: FluidR3 GM via <a href="https://github.com/gleitz/midi-js-soundfonts">midi-js-soundfonts</a>. Math typesetting: <a href="https://katex.org">KaTeX</a>. Source: <a href="https://github.com/lukassaul/12345.dance">github.com/lukassaul/12345.dance</a>.</p>
+
+<footer>12345.dance is an unofficial fan project and is not affiliated with the OEIS Foundation.</footer>
+</main>
+</body>
+</html>
