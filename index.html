@@ -28,7 +28,8 @@
   .sep { border-top:1px solid rgba(255,255,255,.1); margin:10px 0 6px; }
   #card { position:fixed; top:12px; left:50%; transform:translateX(-50%); width:min(640px,calc(100% - 640px)); min-width:420px; background:var(--panel);
           border:1px solid rgba(255,255,255,.14); border-radius:16px; padding:10px 16px 8px; text-align:center; }
-  #nav { display:flex; justify-content:center; align-items:center; gap:10px; margin-bottom:4px; }
+  #nav { display:flex; justify-content:center; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap; }
+  #nav #first, #nav #rand { background:#2b1b4d; color:var(--ink); box-shadow:none; border:1px solid #4a3577; font-size:13px; padding:7px 12px; }
   #nav button { border:0; border-radius:999px; padding:8px 16px; font-weight:800; font-size:15px; letter-spacing:1px; cursor:pointer;
                 background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#14082b; box-shadow:0 0 14px rgba(255,95,210,.4); }
   #nav input { width:150px; text-align:center; font:800 28px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent2);
@@ -67,9 +68,11 @@
 
 <section id="card">
   <nav id="nav">
+    <button id="first" title="start at A000001">⏮ A000001</button>
     <button id="prev" title="previous A-number">◀ PREV</button>
     <input id="cur" value="A006054" spellcheck="false" aria-label="A-number" title="type an A-number and press Enter">
     <button id="next" title="next A-number">NEXT ▶</button>
+    <button id="rand" title="play a random sequence">🎲 RANDOM</button>
   </nav>
   <div class="aid"><span id="aorder" style="font-weight:700;margin-right:6px"></span><span id="aname"></span> <a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">oeis.org/A006054 ↗</a></div>
   <div id="astat2"></div>
@@ -348,7 +351,7 @@ async function fetchSeq(id){
 }
 let navId="A006054";
 async function loadSeq(raw){
-  const m=String(raw).trim().toUpperCase().match(/^A?(\d{1,6})$/); if(!m){ $("astat2").textContent="Type an A-number like A000108."; return; }
+  const m=String(raw).trim().toUpperCase().match(/^A?(\d{1,6})$/); if(!m){ $("astat2").textContent="Type an A-number like A000108."; return false; }
   const id="A"+m[1].padStart(6,"0"); navId=id; $("cur").value=id;
   if(!SEQS[id]){
     $("astat2").textContent=`Fetching ${id} from the OEIS…`;
@@ -356,10 +359,10 @@ async function loadSeq(raw){
       if(terms.length<8) throw new Error("too few terms");
       SEQS[id]=profile(id,rec.name||id,terms,parseInt(String(rec.offset||"0").split(",")[0])||0);
       const o=document.createElement("option"); o.value=id; o.textContent=`${id} · ${ (rec.name||"").slice(0,32) }`; $("seq").appendChild(o);
-    }catch(e){ $("astat2").innerHTML=`Couldn't load ${id} here (press NEXT to keep going). <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return; }
+    }catch(e){ $("astat2").innerHTML=`Couldn't load ${id} here (press NEXT to keep going). <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return false; }
   }
   $("astat2").textContent=""; $("seq").value=id; location.hash=id; readKnobs(); walk=null; cardKey=""; showCard(SEQS[id],0);
-  mIdx=0; lastNote=-1; organAllOff();
+  mIdx=0; lastNote=-1; organAllOff(); return true;
 }
 
 // ---------------------------------------------------------------- knobs
@@ -685,6 +688,10 @@ showCard(SEQS[P.seq],0);
 const stepId=d=>"A"+String(Math.max(1,parseInt(navId.slice(1))+d)).padStart(6,"0");
 $("prev").onclick=()=>{ $("cur").value=stepId(-1); loadSeq($("cur").value); };
 $("next").onclick=()=>{ $("cur").value=stepId(+1); loadSeq($("cur").value); };
+$("first").onclick=()=>loadSeq("A000001");
+// Random: OEIS has roughly 390,000 entries; if one can't be loaded, try another (up to 6 times).
+const MAX_A=390000;
+$("rand").onclick=async()=>{ for(let k=0;k<6;k++){ const id="A"+String(1+Math.floor(Math.random()*MAX_A)).padStart(6,"0"); if(await loadSeq(id)) return; } };
 $("cur").addEventListener("keydown",e=>{ if(e.key==="Enter"){ loadSeq($("cur").value); $("cur").blur(); } });
 $("seq").addEventListener("input",()=>{ navId=P.seq; $("cur").value=P.seq; location.hash=P.seq; $("astat2").textContent=""; });
 if(/^#A?\d{1,6}$/i.test(location.hash)) loadSeq(location.hash.slice(1));
