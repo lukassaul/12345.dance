@@ -140,6 +140,7 @@
     <label>Organ memory (bars) <b id="orgMV"></b></label><input id="orgM" type="range" min="0.5" max="4" step="0.5" value="2">
     <label>Organ sound</label>
     <select id="orgS"><option value="drawbar">drawbar (synth)</option><option value="pipe">pipe (samples, looped)</option></select>
+    <div class="chk"><input type="checkbox" id="fxOn" checked><span>Timbre effects (vibrato, filter, space)</span></div>
     <div class="chk"><input type="checkbox" id="inner" checked><span>Binet inner voices</span></div>
     <div class="chk"><input type="checkbox" id="ground" checked><span>Ground bass (a(n) mod 2)</span></div>
     <div class="chk"><input type="checkbox" id="groove"><span>Substitution groove</span></div>
@@ -366,6 +367,7 @@ function profile(id, name, terms, offset, extra={}){
   else S.word=S.terms.slice(0,512).map(x=>"abc"[Number(((x%3n)+3n)%3n)]).join("");
   S.playLen = S.playLen || S.terms.length;
   S.cont = buildContinuation(S);
+  S.fx = fxFor(S);
   S.fp = fingerprint(S); S.timbre = !S.fp ? "harpsichord" : S.fp.noise ? "pizzicato_strings" : TIMBRE[S.fp.best];
   if(typeof SURVEY!=="undefined") attachSurvey(S);
   return S;
@@ -374,6 +376,29 @@ function profile(id, name, terms, offset, extra={}){
 // Survey index (copied into this site from lukassaul/oeis-analytic-continuation; see scripts/build_survey_json.py)
 let SURVEY=null;
 fetch("data/survey.json").then(r=>r.ok?r.json():null).then(j=>{ SURVEY=j; for(const S of Object.values(SEQS)) attachSurvey(S); cardKey=""; }).catch(()=>{});
+// Timbre effects from structure:
+//  vibrato depth  ← size of the second-largest root (how much the sequence wobbles around its growth curve)
+//  vibrato rate   ← the hidden rotation p/q per beat, else a complex root's angle, else once per bar
+//  reverb         ← disorder (1 − order)
+function fxFor(S){
+  let sub= S.rec && S.others.length ? Math.max(...S.others) : (S.holo?0.3: 1-(S.order||0));
+  const depth= Math.round(6 + 44*Math.min(1, sub));           // cents
+  let rate, rateWhy;
+  if(S.meterP && S.period && /rotation/.test(S.meterWhy||"")){ rate=S.meterP/S.period; rateWhy=`${S.meterP}/${S.period} per beat (the hidden rotation)`; }
+  else if(S.rec){ const cx=S.roots.filter(r=>Math.abs(r[1])>1e-9)[0]; if(cx){ rate=Math.abs(Math.atan2(cx[1],cx[0]))/(2*Math.PI); rateWhy="a complex root's angle per beat"; } }
+  if(!rate){ rate=1/(S.period||5); rateWhy= S.period?"once per bar":"once per five notes"; }
+  return {depth, rate, rateWhy, sub, reverb: 0.12+0.3*(1-(S.order||0))};
+}
+function applyFx(S){
+  if(!ctx || !S || !S.fx) return; const t=ctx.currentTime, on=P.fxOn, beatHz=P.bpm/60;
+  vibLFO.frequency.setTargetAtTime(Math.max(0.05,S.fx.rate*beatHz*4),t,0.1);     // ×4: audible vibrato speed, still locked to the rotation
+  vibGain.gain.setTargetAtTime(on?S.fx.depth:0,t,0.1);
+  const cap= S.fp ? (S.fp.flat?1:1-S.fp.err[S.fp.best]) : 0.5;
+  S.fx.cutoff = on ? Math.round(1400+6600*(1-Math.max(0,Math.min(1,cap)))) : 9000;   // smooth texture → warm, noise-like → bright
+  tone.frequency.setTargetAtTime(S.fx.cutoff,t,0.2);
+  wahLFO.frequency.setTargetAtTime(beatHz/(S.period||4),t,0.1);                      // wah: one sweep per bar
+  revSend.gain.setTargetAtTime(on?S.fx.reverb:0.22,t,0.2);
+}
 function attachSurvey(S){ if(!SURVEY||!S) return; const e=SURVEY.s[String(parseInt(S.id.slice(1)))];
   S.survey= e ? {status:e[0], cls: e[1]>=0 ? SURVEY.classes[e[1]] : ""} : null; }
 const SURVEY_TEXT={f:"analytic continuation found by the survey", x:"no analytic continuation exists (proved in the survey)", n:"no continuation found in the survey", p:"not yet screened by the survey"};
@@ -487,7 +512,7 @@ async function loadSeq(raw){
     }catch(e){ $("astat2").innerHTML=`Couldn't load ${id} here (press NEXT to keep going). <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return false; }
   }
   $("astat2").textContent=""; $("seq").value=id; location.hash=id; readKnobs(); walk=null; cardKey=""; showCard(SEQS[id],0);
-  mIdx=0; lastNote=-1; organAllOff(); if(ctx) preload(P.instr); return true;
+  mIdx=0; lastNote=-1; organAllOff(); if(ctx){ preload(P.instr); applyFx(SEQS[id]); } return true;
 }
 
 
@@ -499,7 +524,7 @@ function readKnobs(){
   P.mod = P.modSel || (SEQS[P.seq] && SEQS[P.seq].order>=0.6 ? 7 : 12);
   P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
-  P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.laban=$("labanOn").checked; P.bg=$("bgOn").checked;
+  P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.fxOn=$("fxOn").checked; P.laban=$("labanOn").checked; P.bg=$("bgOn").checked;
   P.math=$("showMath").checked; P.raw=$("raw").checked; P.instrSel=$("instr").value; P.instr= P.instrSel==="auto" ? (SEQS[P.seq]&&SEQS[P.seq].timbre||"harpsichord") : P.instrSel;
   P.organ=$("organ").checked; P.orgV=+$("orgV").value; P.orgM=+$("orgM").value; P.orgS=$("orgS").value;
   $("orgVV").textContent=P.orgV; $("orgMV").textContent=P.orgM;
@@ -511,13 +536,13 @@ function readKnobs(){
   $("termsV").textContent=P.loop?P.terms:"off";
   $("math").style.display=P.math?"block":"none";
 }
-document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); if(P.orgS==="pipe") preloadOrgan(); if(!P.organ) organAllOff(); }));
+document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq, oi=P.instr; readKnobs(); applyFx(SEQS[P.seq]); if(old!==P.seq){ walk=null; showCard(SEQS[P.seq],0); } if(oi!==P.instr) preload(P.instr); if(P.orgS==="pipe") preloadOrgan(); if(!P.organ) organAllOff(); }));
 $("panelToggle").onclick=()=>$("panel").classList.toggle("closed");
 if(innerWidth<700) $("panel").classList.add("closed");
 readKnobs();
 
 // ---------------------------------------------------------------- audio
-let ctx=null, master, revSend, noiseBuf, timer=null, nextTime=0, step=0, queue=[];
+let ctx=null, master, revSend, tone, vibLFO, vibGain, wahLFO, wahGain, noiseBuf, timer=null, nextTime=0, step=0, queue=[];
 const tickDur=()=>60/P.bpm/4; // sixteenth notes; tempo is in quarter notes
 const SCALES={12:[0,1,2,3,4,5,6,7,8,9,10,11], 7:[0,2,3,5,7,8,10], 5:[0,3,5,7,10]};
 const INTERVALS={fifth:[0,-5,-12,-17], octave:[0,-12,-24,12], unison:[0,0,0,0]};
@@ -531,6 +556,10 @@ function initAudio(){
   const conv=ctx.createConvolver(), len=ctx.sampleRate*2.2, ir=ctx.createBuffer(2,len,ctx.sampleRate);
   for(let ch=0;ch<2;ch++){ const d=ir.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
   conv.buffer=ir; revSend=ctx.createGain(); revSend.gain.value=0.22; revSend.connect(conv); conv.connect(master);
+  // timbre bus: every melodic voice passes through a lowpass "tone" filter; two LFOs give vibrato and wah
+  tone=ctx.createBiquadFilter(); tone.type="lowpass"; tone.frequency.value=4000; tone.Q.value=1.2; tone.connect(master);
+  vibLFO=ctx.createOscillator(); vibLFO.frequency.value=4; vibGain=ctx.createGain(); vibGain.gain.value=0; vibLFO.connect(vibGain); vibLFO.start();
+  wahLFO=ctx.createOscillator(); wahLFO.frequency.value=0.5; wahGain=ctx.createGain(); wahGain.gain.value=0; wahLFO.connect(wahGain); wahGain.connect(tone.frequency); wahLFO.start();
   noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate); const nd=noiseBuf.getChannelData(0); for(let i=0;i<nd.length;i++) nd[i]=Math.random()*2-1;
 }
 // sampled instruments (FluidR3 GM, MIDI.js soundfont layout); the synth fills in until a note has loaded
@@ -554,23 +583,26 @@ function loadStatus(){ if(!P.instr){ $("loadV").textContent=""; return; } let ok
   if(!tot){ $("loadV").textContent=""; return; }
   $("loadV").textContent= ok===tot?"":(fail===tot?"samples unavailable, using synth":`loading ${ok}/${tot}`); }
 function preload(inst){ freeSamples(); if(!inst||!ctx) return; for(let m=57;m<=81;m++) loadSample(inst,m); loadStatus(); }  // the rest load when first played
-function sampled(t,midi,dur,gain,curve){
+function voiceOut(t,pan){ const p=ctx.createStereoPanner(); p.pan.setValueAtTime(Math.max(-1,Math.min(1,pan||0)),t); p.connect(tone); p.connect(revSend); return p; }
+function sampled(t,midi,dur,gain,curve,pan){
   if(!P.instr) return false; const buf=sampleCache[P.instr+":"+midi]; if(!(buf instanceof AudioBuffer)){ if(!buf && midi>=24 && midi<=108) loadSample(P.instr,midi); return false; }
   const src=ctx.createBufferSource(), g=ctx.createGain(); src.buffer=buf; src.connect(g);
   const peak=Math.max(gain*1.7,0.0002), sus=SUSTAINED[P.instr], end=sus?t+dur:t+Math.max(dur,0.9);
   g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+(sus?0.04:0.004));
   if(sus){ g.gain.setValueAtTime(peak,end); } g.gain.exponentialRampToValueAtTime(0.0001,end+(sus?0.18:0.25));
   if(curve) src.playbackRate.setValueCurveAtTime(Float32Array.from(curve,m=>Math.pow(2,(m-midi)/12)),t,dur);
-  g.connect(master); g.connect(revSend); src.start(t); src.stop(end+0.3); return true; }
+  vibGain.connect(src.detune);
+  g.connect(voiceOut(t,pan)); src.start(t); src.stop(end+0.3); return true; }
 function env(g,t,peak,dur){ g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(peak,0.0002),t+0.006); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); }
-function note(t,midi,dur,gain,kind,curve){
-  if(kind!=="inner" && sampled(t,midi,dur,gain,curve)) return;
+function note(t,midi,dur,gain,kind,curve,pan){
+  if(kind!=="inner" && sampled(t,midi,dur,gain,curve,pan)) return;
   const o=ctx.createOscillator(), g=ctx.createGain(); o.frequency.value=440*Math.pow(2,(midi-69)/12);
   o.type= kind==="lead"?"sawtooth": kind==="inner"?"sine": "triangle";
   if(curve) o.frequency.setValueCurveAtTime(Float32Array.from(curve,m=>440*Math.pow(2,(m-69)/12)),t,dur);
   let out=o;
   if(o.type==="sawtooth"){ const lp=ctx.createBiquadFilter(); lp.type="lowpass"; lp.frequency.setValueAtTime(3400,t); lp.frequency.exponentialRampToValueAtTime(700,t+dur); o.connect(lp); out=lp; }
-  out.connect(g); env(g,t,gain,dur); g.connect(master); g.connect(revSend); o.start(t); o.stop(t+dur+0.05);
+  vibGain.connect(o.detune);
+  out.connect(g); env(g,t,gain,dur); g.connect(voiceOut(t,pan)); o.start(t); o.stop(t+dur+0.05);
 }
 function noiseHit(t,dur,gain,type,freq,q){ const s=ctx.createBufferSource(); s.buffer=noiseBuf; const f=ctx.createBiquadFilter(); f.type=type; f.frequency.value=freq; if(q) f.Q.value=q;
   const g=ctx.createGain(); s.connect(f); f.connect(g); env(g,t,gain,dur); g.connect(master); s.start(t); s.stop(t+dur+0.05); }
@@ -622,15 +654,15 @@ let organ=[], orgHist=[], orgChord=[];
 function organReset(){ organAllOff(); organ=ORG_CENTERS.map((c,i)=>({center:c,tauBars:ORG_TAU[i],avg:i%2?0.6:0.4,on:false,midi:null,node:null})); orgHist=[]; orgChord=[]; }
 function organAllOff(){ const t=ctx?ctx.currentTime:0; organ.forEach(v=>{ if(v.node){ v.node.release(t); v.node=null; } v.on=false; v.midi=null; }); }
 function preloadOrgan(){ if(!ctx) return; freeSamples(); for(let m=40;m<=72;m++) loadSample("church_organ",m); }
-function organStart(t,midi){
-  const g=ctx.createGain(); g.connect(master); g.connect(revSend); const peak=0.075;
+function organStart(t,midi,pan){
+  const g=ctx.createGain(); g.connect(voiceOut(t,pan)); const peak=0.075;
   g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+0.06);
   const buf=sampleCache["church_organ:"+midi]; let srcs=[];
   if(P.orgS==="pipe" && buf instanceof AudioBuffer){
     const s0=ctx.createBufferSource(); s0.buffer=buf; s0.loop=true; s0.loopStart=Math.min(0.5,buf.duration*0.3); s0.loopEnd=Math.max(s0.loopStart+0.2,buf.duration-0.2);
-    s0.connect(g); s0.start(t); srcs=[s0]; g.gain.value=0; }
+    s0.connect(g); vibGain.connect(s0.detune); s0.start(t); srcs=[s0]; g.gain.value=0; }
   else { const f=440*Math.pow(2,(midi-69)/12);
-    [[1,1],[2,0.5],[3,0.22],[4,0.18],[0.5,0.25]].forEach(([h,a])=>{ const o=ctx.createOscillator(), og=ctx.createGain(); o.type="sine"; o.frequency.value=f*h; og.gain.value=a; o.connect(og); og.connect(g); o.start(t); srcs.push(o); }); }
+    [[1,1],[2,0.5],[3,0.22],[4,0.18],[0.5,0.25]].forEach(([h,a])=>{ const o=ctx.createOscillator(), og=ctx.createGain(); o.type="sine"; o.frequency.value=f*h; og.gain.value=a; o.connect(og); og.connect(g); vibGain.connect(o.detune); o.start(t); srcs.push(o); }); }
   return { release:(tr)=>{ const tt=Math.max(tr,ctx.currentTime); g.gain.cancelScheduledValues(tt); g.gain.setValueAtTime(peak,tt); g.gain.exponentialRampToValueAtTime(0.0001,tt+0.12); srcs.forEach(x=>x.stop(tt+0.15)); } };
 }
 function nearestMidi(pc,center){ let best=null; for(let k=-6;k<=3;k++){ const m=degMidi(pc+SCALES[P.mod].length*k,69); if(best===null || Math.abs(m-center)<Math.abs(best-center)) best=m; } return best; }
@@ -653,8 +685,8 @@ function organBeat(t,S,pos,T){
       const pcCur=((degOf(v.midi)%L)+L)%L;
       const others=organ.some((o,j)=>j!==i && o.on);
       if(!active || (groupStart && v.avg>0.55 && others)){ v.node.release(t); v.node=null; v.on=false; v.midi=null; }
-      else if(groupStart && !target.includes(pcCur)){ const m=pick(); if(m!==v.midi){ v.node.release(t); v.midi=m; v.node=organStart(t,m); } }
-    } else if(active && ((groupStart && v.avg<0.45) || !organ.some(o=>o.on))){ v.midi=pick(); v.node=organStart(t,v.midi); v.on=true; }
+      else if(groupStart && !target.includes(pcCur)){ const m=pick(); if(m!==v.midi){ v.node.release(t); v.midi=m; v.node=organStart(t,m,-0.6+0.4*i); } }
+    } else if(active && ((groupStart && v.avg<0.45) || !organ.some(o=>o.on))){ v.midi=pick(); v.node=organStart(t,v.midi,-0.6+0.4*i); v.on=true; }
   });
 }
 const degOfCache={};
@@ -700,12 +732,12 @@ function scheduleFree(t,S,td){
     if(T<v.next) return;
     const n=v.idx%P.terms, a=S.terms[n], d=freeIOI(S,n), deg=modB(a,P.mod);
     const midi=degMidi(deg, i===0?69:69-12*Math.ceil(i/2)+(i%2?7:0));
-    note(t,midi,d*td*0.9, i===0?0.24:0.14,"lead");
+    note(t,midi,d*td*0.9, i===0?0.24:0.14,"lead",null, i===0 ? (modB(a,9)/4-1) : (i%2?-0.7:0.7));
     if(i===1){ const [gd,gl]=gestureFrom(deg,lastArm.l); laban("lArm",t,d*td,gd,gl); lastArm.l=deg; }
     if(i===0){
       if(P.groove) noiseHit(t,0.03,0.08+0.06*(d===1),"highpass",7000);
       if(P.organ){ free.cl=(free.cl||[]); free.cl.push(midi-12); if(free.cl.length>3) free.cl.shift();
-        organ.slice(0,P.orgV).forEach((o,j)=>{ const m=free.cl[j]; if(m===undefined || o.midi===m) return; if(o.node) o.node.release(t); o.midi=m; o.node=organStart(t,m); o.on=true; }); }
+        organ.slice(0,P.orgV).forEach((o,j)=>{ const m=free.cl[j]; if(m===undefined || o.midi===m) return; if(o.node) o.node.release(t); o.midi=m; o.node=organStart(t,m,-0.6+0.4*j); o.on=true; }); }
       const to=modB(a,9); supportStep(S,t,d*td,free.spot,to, modB(a,3));
       { const [gd,gl]=gestureFrom(deg,lastArm.r); laban("rArm",t,d*td,gd,gl); lastArm.r=deg; laban("head",t,d*td,1+modB(a,8),1); }
       queue.push({type:"beat",t,beat:v.idx,from:free.spot,to,rank:0,count:0,wFrom:0,wTo:0,kick:false,down:false,a,diss:1-S.order});
@@ -721,6 +753,8 @@ function endPiece(t){
   $("play").textContent="▶ Play again"; queue.push({type:"note",t:tEnd,n:Math.max(0,mIdx-1),a:SEQS[P.seq].terms[Math.max(0,mIdx-1)],d:4,diss:0,end:true});
   setTimeout(()=>{ $("astat2").textContent=`Fin — all ${P.terms} listed terms of ${P.seq}. Press NEXT for the next sequence.`; }, Math.max(0,(tEnd-ctx.currentTime)*1000));
 }
+function leadPan(S){ const pts=spotsFor(S), sp=pts[(walk&&walk.path&&walk.path.length)? (curWalkTo||0) : 0]||{x:0}; const mx=Math.max(...pts.map(p=>Math.abs(p.x)))||1; return -0.8*sp.x/mx*-1; }
+let curWalkTo=0;
 function scheduleTick(t){
   const S=SEQS[P.seq], td=tickDur();
   const done = S.free ? (free && free.voices[0].idx>=P.terms) : (mIdx>=P.terms && T>=melTick);
@@ -744,6 +778,7 @@ function scheduleTick(t){
     organBeat(t,S,pos,T);
     { const fr=walk.path[bi], to=walk.path[bi+1]; const lv= pos===0 ? 2 : (P.accents && metric(S,pos)<0.5 ? 0 : 1);
       supportStep(S,t,td*4,fr,to,lv); if(pos===0){ labanBars.push(t); if(labanBars.length>80) labanBars.shift(); } }
+    curWalkTo=walk.path[bi+1]||0;
     queue.push({type:"beat",t,beat,bi,B,bar:barNo,from:walk.path[bi],to:walk.path[bi+1],rank:walk.rank,count:walk.count,wFrom:walk.from,wTo:walk.to,
                 kick:kickNow,down:pos===0,a:S.terms[beat%P.terms],diss:lastDiss});
   }
@@ -766,16 +801,18 @@ function scheduleTick(t){
         if(isFinite(a0)&&isFinite(a1)&&a1!==a0){ const xs=[...Array(33)].map((_,i)=>n+i/32), vs=xs.map(x=>S.cont.f(x));
           if(vs.every(isFinite)){ const curve=vs.map(v=>p0+(p1-p0)*Math.max(-0.6,Math.min(1.6,(v-a0)/(a1-a0))));
             glide={n, samples:[0.25,0.5,0.75].map(f=>[n+f+S.offset, S.cont.f(n+f)])};
-            note(t,p0,len*breath,0.27*vel,"lead",curve); } } }
-      if(!glide) note(t,degMidi(deg,69),len*breath,0.27*vel,"lead");
+            note(t,p0,len*breath,0.27*vel,"lead",curve,leadPan(S)); } } }
+      if(!glide) note(t,degMidi(deg,69),len*breath,0.27*vel,"lead",null,leadPan(S));
       if(pos===0) note(t,degMidi(deg,69)-12,len*breath,0.14*vel,"voice");   // downbeat doubled an octave below
       if(P.voices<2 || d<2){ const [gd,gl]=gestureFrom(deg,lastArm.r); laban("rArm",t,len,gd,gl); laban("lArm",t,len,MIRROR[gd],gl); lastArm.r=lastArm.l=deg; }
       if(d>=2){ const cs=S.c||[1,1,1], maxC=Math.max(...cs.map(Math.abs))||1;
         for(let i=1;i<P.voices;i++){ const ci=cs[i-1], k=n-i*P.unit; if(ci===undefined || ci===0 || k<0) continue;
           let dv=modB(S.terms[k],P.mod); if(ci<0) dv=-dv;
           if(i<=2){ const side=i===1?"r":"l"; let [gd,gl]=gestureFrom(dv,lastArm[side]); if(ci<0) gd=MIRROR[gd]; laban(i===1?"rArm":"lArm",t,len,gd,gl); lastArm[side]=dv; }
-          note(t,degMidi(dv,69)+INTERVALS[P.interval][i],len*1.05,0.19*Math.abs(ci)/maxC*vel,"voice"); } }
+          note(t,degMidi(dv,69)+INTERVALS[P.interval][i],len*1.05,0.19*Math.abs(ci)/maxC*vel,"voice",null,(i%2?-0.55:0.55)*(ci<0?-1:1)); } }
       lastDiss=S.err?Math.min(1,Math.abs(S.err(n))):0;
+      if(P.fxOn) wahGain.gain.setTargetAtTime(lastDiss*(S.fx.cutoff||3000)*0.6, t, 0.15);       // wah follows the inner voice
+      if(P.fxOn && pos===0) tone.frequency.setTargetAtTime((S.fx.cutoff||3000)*1.35, t, 0.02), tone.frequency.setTargetAtTime(S.fx.cutoff||3000, t+0.12, 0.25);
       { const hd= lastDiss>0.15 ? (n%2?3:4) : 0; if(hd!==lastHead){ laban("head",t,len,hd,1); lastHead=hd; } }
       if(P.inner && lastDiss>0.03) note(t,degMidi(deg,69)+1,len,0.11*lastDiss,"inner");
     }
@@ -788,7 +825,7 @@ function tick(){ while(timer && nextTime<ctx.currentTime+0.12){ scheduleTick(nex
 $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
-  organReset(); if(P.orgS==="pipe") preloadOrgan();
+  organReset(); if(P.orgS==="pipe") preloadOrgan(); applyFx(SEQS[P.seq]);
   $("astat2").textContent=""; ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; barNo=-1; free=null;
   LB=[]; labanBars=[]; lastArm={r:0,l:0}; lastTorso=-1; lastHead=-1; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
@@ -918,6 +955,9 @@ function drawFingerprint(S,x0,cy){
     g2.save(); g2.translate(x+bw/2,base+4); g2.rotate(Math.PI/3); g2.textAlign="left"; g2.fillStyle=best?"#ffd36b":"rgba(244,236,255,.55)"; g2.fillText(BASE_NAME[b],0,0); g2.restore(); });
   g2.textAlign="left"; g2.fillStyle="rgba(244,236,255,.8)"; g2.font="11px system-ui";
   const inst = P.instrSel==="auto" ? `timbre: ${INSTR_NAME[S.timbre]||S.timbre}` : "timbre: set by hand";
+  if(S.fx && P.fxOn){ g2.fillStyle="rgba(244,236,255,.55)"; g2.font="10px system-ui";
+    g2.fillText(`vibrato ${S.fx.depth}¢ · ${S.fx.rateWhy}`, x0, cy+62);
+    g2.fillText(`tone ${((S.fx.cutoff||0)/1000).toFixed(1)} kHz · reverb ${Math.round(100*S.fx.reverb)}% · wah = inner voice`, x0, cy+75); g2.font="11px system-ui"; }
   g2.fillText(`basis fit · ${inst}`, x0, cy-34);
   g2.fillStyle="rgba(244,236,255,.55)";
   g2.fillText(fp.flat?"perfectly regular jumps": fp.noise?`noise-like (no basis fits)`:`best: ${BASE_NAME[fp.best]} ${(100*(1-fp.err[fp.best])).toFixed(0)}%`, x0, cy-21);

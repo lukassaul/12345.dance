@@ -86,6 +86,9 @@ $$\varphi = 2\cos\tfrac{\pi}{5}\ \Rightarrow\ 5/4, \qquad \rho = 2\cos\tfrac{\pi
 <h3>Timbre from a basis fingerprint</h3>
 <p>Following the protocol of the <a href="https://github.com/lukassaul/oeis-fitting-survey">fitting-profile survey</a> (zero to two logarithms, a budget of $\min(16, \lfloor N/4 \rfloor)$ coefficients, seven fixed bases), we measure how well each basis reconstructs the <em>jumps</em> of the sequence, its texture. Smooth, polynomial-like textures (Chebyshev) play on the organ, Hermite on choir, splines on flute, Fourier on strings, DCT on vibraphone, Walsh on harpsichord and Haar on marimba. If no basis captures a quarter of the texture, we say so and use pizzicato strings.</p>
 
+<h3>Effects, also from the structure</h3>
+<p>Vibrato depth follows the size of the second-largest root $|\lambda_2|$, which is how much the sequence wobbles around its growth curve: Fibonacci's $0.618$ is gentle, while $\rho$'s conjugate at $1.247$ gives the widest vibrato, one that never settles. The vibrato turns at the hidden rotation, $p/q$ cycles per beat, in step with the dial. The filter's brightness comes from the basis fingerprint, warm for smooth textures and bright for noise-like ones. The filter's wah follows the live Binet inner voice, so it calms down exactly when a Pisot sequence resolves. The melody's stereo position follows the dancer around the stage, the canon voices sit left or right by the sign of their coefficient, and reverb grows with disorder.</p>
+
 <h2>Step 4: the dance</h2>
 <p>The dancer is animated from a <strong>Labanotation</strong> score, Rudolf Laban's 1928 system for writing movement, which the music generates as it plays. It scrolls on the left, read from bottom to top. We use a core subset: nine directions, three levels (shading: filled for low, a dot for middle, stripes for high) and symbol length for duration.</p>
 <table>
