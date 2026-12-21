@@ -71,7 +71,7 @@
     <input id="cur" value="A006054" spellcheck="false" aria-label="A-number" title="type an A-number and press Enter">
     <button id="next" title="next A-number">NEXT ▶</button>
   </nav>
-  <div class="aid"><span id="aname"></span> <a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">oeis.org/A006054 ↗</a></div>
+  <div class="aid"><span id="aorder" style="font-weight:700;margin-right:6px"></span><span id="aname"></span> <a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">oeis.org/A006054 ↗</a></div>
   <div id="astat2"></div>
   <div id="ticker"></div>
   <div id="diffs"></div>
@@ -101,6 +101,7 @@
     <label>Tempo <b id="bpmV"></b></label><input id="bpm" type="range" min="60" max="160" value="96">
     <label>Scale (melody = a(n) mod m)</label>
     <select id="mod">
+      <option value="0">auto (diatonic if ordered, chromatic if not)</option>
       <option value="7">mod 7 · diatonic minor</option>
       <option value="12">mod 12 · chromatic</option>
       <option value="5">mod 5 · pentatonic</option>
@@ -201,6 +202,44 @@ function fitRecurrence(t){ // smallest order k<=6 with rational coefficients mat
   }
   return null;
 }
+// Holonomic (P-recursive) fit: sum_{i<=r} sum_{j<=d} c_ij n^j a(n+i) = 0 for every n, exact over the rationals.
+function fitHolonomic(t){
+  const N=t.length;
+  for(const [r,d] of [[1,1],[1,2],[2,1],[2,2]]){
+    const U=(r+1)*(d+1); if(N-r < U+8) continue;
+    const rows=[]; for(let n=0;n+r<N;n++){ const row=[]; for(let i=0;i<=r;i++) for(let j=0;j<=d;j++) row.push(Q(t[n+i]*BigInt(n)**BigInt(j))); rows.push(row); }
+    // reduced row echelon form
+    const M=rows; let lead=0; const pivCols=[];
+    for(let rI=0; rI<M.length && lead<U; rI++){
+      let i=rI; while(lead<U){ i=rI; while(i<M.length && M[i][lead][0]===0n) i++; if(i<M.length) break; lead++; }
+      if(lead>=U) break;
+      [M[rI],M[i]]=[M[i],M[rI]]; const pv=M[rI][lead]; M[rI]=M[rI].map(x=>qdiv(x,pv));
+      for(let k=0;k<M.length;k++){ if(k===rI || M[k][lead][0]===0n) continue; const f=M[k][lead]; M[k]=M[k].map((x,j)=>qsub(x,qmul(f,M[rI][j]))); }
+      pivCols.push(lead); lead++;
+    }
+    if(pivCols.length>=U) continue;
+    const free=[...Array(U).keys()].find(j=>!pivCols.includes(j)); const c=Array(U).fill(null).map(()=>Q(0n)); c[free]=Q(1n);
+    pivCols.forEach((pc,rI)=>{ c[pc]=qsub(Q(0n),M[rI][free]); });
+    const top=c.slice(r*(d+1)); if(top.every(x=>x[0]===0n)) continue;          // a(n+r) must actually appear
+    if(c.slice(0,d+1).every(x=>x[0]===0n)) continue;                           // and a(n)
+    return {r,d,c};
+  }
+  return null;
+}
+function residueGain(t){ // best normalized information gain of r(n) given r(n-1), over small moduli
+  let best=0, bm=0;
+  for(const m of [2,3,4,5,7,12]){
+    const r=t.map(x=>Number(((x%BigInt(m))+BigInt(m))%BigInt(m))); if(r.length<20) continue;
+    const H=cnt=>{ const tot=Object.values(cnt).reduce((a,b)=>a+b,0); return -Object.values(cnt).reduce((a,c)=>a+(c/tot)*Math.log2(c/tot),0); };
+    const c1={}, c2={}, ctx={}; for(let i=1;i<r.length;i++){ c1[r[i]]=(c1[r[i]]||0)+1; (ctx[r[i-1]]=ctx[r[i-1]]||{})[r[i]]=(ctx[r[i-1]][r[i]]||0)+1; }
+    const h1=H(c1); if(h1<0.5) continue;                                        // near-constant residues say nothing
+    let hc=0, tot=r.length-1; for(const k in ctx){ const n=Object.values(ctx[k]).reduce((a,b)=>a+b,0); hc+=n/tot*H(ctx[k]); }
+    // small-sample correction: penalize contexts with few observations
+    const g=Math.max(0,(h1-hc)/h1 - (m*m)/(4*tot));
+    if(g>best){ best=g; bm=m; }
+  }
+  return {g:best, m:bm};
+}
 // Meter cascade: hidden rotation (Chebyshev) → modular period → complex-root oscillation → autocorrelation → 4.
 const igcd=(a,b)=>b?igcd(b,a%b):a;
 function findMeter(S, per){
@@ -273,7 +312,13 @@ function profile(id, name, terms, offset, extra={}){
   const per=m=>{ const r=S.terms.slice(0,Math.min(S.terms.length,240)).map(x=>Number(((x%BigInt(m))+BigInt(m))%BigInt(m)));
     for(let p=2;p<=12;p++){ const skip=Math.min(4,r.length-2*p); if(skip<0) break; let ok=true; for(let i=skip;i+p<r.length;i++) if(r[i]!==r[i+p]){ ok=false; break; } if(ok && r.length>=skip+2*p) return p; } return 0; };
   S.ground = per(2) || per(3) || 0;                       // residue period: drives the bass line
+  if(!S.rec){ const h=fitHolonomic(S.terms); if(h){ S.holo=h; } }
   const mt=findMeter(S, per); S.period=mt.q; S.meterWhy=mt.why;
+  if(S.rec){ S.order=1; S.orderWhy="exact linear recurrence"; }
+  else if(S.holo){ S.order=0.75; S.orderWhy=`polynomial-coefficient recurrence (order ${S.holo.r}, degree ${S.holo.d})`; }
+  else if(S.period){ S.order=0.6; S.orderWhy="periodic residues"; }
+  else { const rg=residueGain(S.terms); S.order=Math.min(0.5,rg.g); S.orderWhy= rg.m? `residues mod ${rg.m} predict the next one ${(100*rg.g).toFixed(0)}% better than chance` : "no detectable structure"; }
+  S.free = S.order<0.6;
   S.fold = S.fold || (S.period>=5?S.period:5);
   S.sym = S.sym || "λ"; S.note = S.note || (S.rec?"dominant root of the fitted recurrence":"average growth ratio");
   // walk graph: featured, or companion matrix when the recurrence has nonnegative integer coefficients
@@ -321,7 +366,8 @@ async function loadSeq(raw){
 const $=id=>document.getElementById(id);
 const P={};
 function readKnobs(){
-  P.seq=$("seq").value; P.bpm=+$("bpm").value; P.mod=+$("mod").value;
+  P.seq=$("seq").value; P.bpm=+$("bpm").value; P.modSel=+$("mod").value;
+  P.mod = P.modSel || (SEQS[P.seq] && SEQS[P.seq].order>=0.6 ? 7 : 12);
   P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
   P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
@@ -473,8 +519,35 @@ function chooseDur(S,n){
   if(!ratio || Math.abs(ratio/Math.abs(S.lam)-1)>0.08) return 4;          // opening statement
   const leap=Math.abs(pDeg(S,n)-pDeg(S,n-1)), mu=meanLeap(S);
   return leap>1.4*mu ? 4 : leap<0.6*mu ? 1 : 2; }
+// Free time for sequences without a generator: no bars, no drum. Each voice runs on its own clock;
+// the gap before its next note is the size of the sequence's jump compared with the local average jump.
+let free=null;
+function freeIOI(S,n){
+  const lj=k=>{ if(k<1) return 1; const a=Math.abs(Number(S.terms[k])), b=Math.abs(Number(S.terms[k-1])); return Math.abs(Math.log(a+1)-Math.log(b+1)) || Math.abs(a-b)/(b+1); };
+  let m=0,c=0; for(let k=Math.max(1,n-8);k<n;k++){ m+=lj(k); c++; } m=c?m/c:lj(n)||1;
+  return Math.max(1,Math.min(8,Math.round(2*lj(n)/(m||1))));
+}
+function scheduleFree(t,S,td){
+  if(!free || free.seq!==P.seq || free.nv!==P.voices) free={seq:P.seq,nv:P.voices,spot:1,voices:[...Array(P.voices)].map((_,i)=>({next:i*3,idx:i*5}))};
+  free.voices.forEach((v,i)=>{
+    if(T<v.next) return;
+    const n=v.idx%P.terms, a=S.terms[n], d=freeIOI(S,n), deg=modB(a,P.mod);
+    const midi=degMidi(deg, i===0?69:69-12*Math.ceil(i/2)+(i%2?7:0));
+    note(t,midi,d*td*0.9, i===0?0.24:0.14,"lead");
+    if(i===0){
+      if(P.groove) noiseHit(t,0.03,0.08+0.06*(d===1),"highpass",7000);
+      if(P.organ){ free.cl=(free.cl||[]); free.cl.push(midi-12); if(free.cl.length>3) free.cl.shift();
+        organ.slice(0,P.orgV).forEach((o,j)=>{ const m=free.cl[j]; if(m===undefined || o.midi===m) return; if(o.node) o.node.release(t); o.midi=m; o.node=organStart(t,m); o.on=true; }); }
+      const to=modB(a,3); queue.push({type:"beat",t,beat:v.idx,from:free.spot,to,rank:0,count:0,wFrom:0,wTo:0,kick:false,down:false,a,diss:1-S.order});
+      free.spot=to; queue.push({type:"note",t,n,a,d,diss:1-S.order});
+    }
+    v.next=T+d; v.idx++;
+  });
+  T++;
+}
 function scheduleTick(t){
   const S=SEQS[P.seq], td=tickDur();
+  if(S.free){ scheduleFree(t,S,td); return; }
   if(T===0 || T-barStart>=4*barBeats){ barStart=T; barBeats=barLength(S,beatCount); }
   const B=barBeats, pos=T-barStart;
   if(pos%4===0){ // beat: ground bass, dancer step
@@ -523,7 +596,7 @@ $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
   organReset(); if(P.orgS==="pipe") preloadOrgan();
-  ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
+  ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; free=null; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
 
@@ -599,6 +672,7 @@ function showCard(S,n){
   const key=S.id+":"+n; if(key===cardKey) return; cardKey=key;
   $("alink").textContent="oeis.org/"+S.id+" ↗"; $("alink").href=$("alink2").href="https://oeis.org/"+S.id; $("aname").textContent=S.name.length>110?S.name.slice(0,108)+"…":S.name;
   if(document.activeElement!==$("cur") && navId===S.id) $("cur").value=S.id;
+  $("aorder").textContent=`order ${S.order.toFixed(2)}`; $("aorder").style.color=`hsl(${Math.round(120*S.order)},80%,65%)`;
   const T=S.terms, lo=Math.max(0,n-4), hi=n+4;
   let h=""; for(let m=lo;m<=hi;m++) h+=`<span class="${m===n?"now":""}" title="a(${m+S.offset})">${fmtBig(T[m])}</span>`; $("ticker").innerHTML=h;
   // difference table: row k holds Δ^k a(m); the bold entries are the diagonal that ends at the current term
@@ -627,9 +701,10 @@ function updateMath(S,ev){
    `<div class="row">n = ${ev.n+S.offset} · a(n) = ${aStr.length>24?aStr.slice(0,10)+"…("+aStr.length+" digits)":aStr} · a(n)/a(n−1) = ${isNaN(ratio)?"—":f(ratio)}</div>`+
    (e!==null?`<div class="row">Binet remainder e(n) = ${e.toExponential(2)} → ${S.pisot?"inner voices resolve":"inner voices never resolve"}</div>`:"")+
    `<div class="row">Canon: voices play a(n−${P.unit}), a(n−${2*P.unit}), …${S.c?" weighted "+S.c.map(x=>+x.toFixed(3)).join(", ")+" (negative = inverted)":" (plain canon)"}</div>`+
-   `<div class="row">Meter: ${S.period?S.period+"/4":"additive, this bar "+barBeats+"/4"} — ${S.meterWhy}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
+   `<div class="row">Order ${S.order.toFixed(2)} — ${S.orderWhy}</div>`+
+   `<div class="row">Meter: ${S.free?"free time (no generator found): notes spaced by the sequence's own jumps":(S.period?S.period+"/4":"additive, this bar "+barBeats+"/4")+" — "+S.meterWhy}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
    `<div class="row">Organ: ${P.organ? (organ.filter(v=>v.on).map(v=>noteName(v.midi)).join(" ")||"resting")+" · chord tones "+orgChord.map(pc=>noteName(degMidi(pc,57)).replace(/\d+$/,"")).join(" ") : "off"}</div>`+
-   `<div class="row">Dancer: ${S.residueDance?"steps to the spot a(n) mod 3 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${barBeats} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
+   `<div class="row">Dancer: ${S.free?"twitches to a(n) mod 3 on each note":S.residueDance?"steps to the spot a(n) mod 3 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${barBeats} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
 }
 let curBeat=null, curNote=null, lastNote=-1;
 function frame(){
