@@ -131,6 +131,7 @@
     <div class="chk"><input type="checkbox" id="loop"><span>Loop</span></div>
     <label>Loop length (terms) <b id="termsV"></b></label><input id="terms" type="range" min="16" max="256" step="8" value="64">
     <div class="chk"><input type="checkbox" id="dancer" checked><span>Dancer</span></div>
+    <div class="chk"><input type="checkbox" id="labanOn" checked><span>Labanotation staff</span></div>
     <div class="chk"><input type="checkbox" id="bgOn" checked><span>Background</span></div>
     <div class="chk"><input type="checkbox" id="showMath"><span>Show the math</span></div>
     <div class="sep"></div>
@@ -389,7 +390,7 @@ function readKnobs(){
   P.mod = P.modSel || (SEQS[P.seq] && SEQS[P.seq].order>=0.6 ? 7 : 12);
   P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
   P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
-  P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
+  P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.laban=$("labanOn").checked; P.bg=$("bgOn").checked;
   P.math=$("showMath").checked; P.raw=$("raw").checked; P.instr=$("instr").value;
   P.organ=$("organ").checked; P.orgV=+$("orgV").value; P.orgM=+$("orgM").value; P.orgS=$("orgS").value;
   $("orgVV").textContent=P.orgV; $("orgMV").textContent=P.orgM;
@@ -469,6 +470,27 @@ function sampleWalk(A,s,t,L){ const W=walkCounts(A,t,L); let u=s, path=[s], rank
     if(pick<0){ pick=path[path.length-1]; } path.push(pick); u=pick; }
   return {path, rank:rank+1, count:W[L][s]}; }
 
+// ---------------------------------------------------------------- Labanotation (core subset)
+// Columns: supports (steps), right arm, left arm, torso, head. Each symbol: direction (9), level (3), start, duration.
+// Directions in the dancer's own frame (dancer faces the audience): 0 place, 1 F, 2 B, 3 L, 4 R, 5 FL, 6 FR, 7 BL, 8 BR.
+const LDIR=["place","forward","back","left","right","left-forward","right-forward","left-back","right-back"];
+const LVEC=[[0,0],[0,1],[0,-1],[-1,0],[1,0],[-.71,.71],[.71,.71],[-.71,-.71],[.71,-.71]]; // [dancer-right, forward]
+const MIRROR=[0,1,2,4,3,6,5,8,7];                                                         // lateral symmetry
+let LB=[], labanBars=[], lastArm={r:0,l:0}, lastTorso=-1, lastHead=-1;
+function laban(col,t,dur,dir,level){ LB.push({col,t,dur,dir,level}); if(LB.length>600) LB.splice(0,LB.length-600); }
+function dirFromVector(dx,dz){ if(Math.hypot(dx,dz)<1e-6) return 0; const sec=Math.round(Math.atan2(dz,dx)/(Math.PI/4));
+  return ({0:4,1:6,2:1,3:5,4:3,"-4":3,"-3":7,"-2":2,"-1":8})[sec]; }
+// gesture from a melodic move: contour sets level, scale degree sets direction (8 around, place on a repeat)
+function gestureFrom(deg,prevDeg){ if(deg===prevDeg) return [0,1]; const up=deg>prevDeg, big=Math.abs(deg-prevDeg)>2;
+  return [1+(((deg%8)+8)%8), big?(up?2:0):1]; }
+// floor locations: as many as the structure needs, placed around an ellipse (z>0 is toward the audience)
+function spotsFor(S){ const k=S.adj?S.adj.length:(S.free?9:5); if(S._spots && S._spots.length===k) return S._spots;
+  const pts=[]; for(let i=0;i<k;i++){ const a= k===2 ? (i?0:Math.PI) : Math.PI/2+2*Math.PI*i/k; pts.push({x:Math.cos(a)*0.95, z:Math.sin(a)*0.8}); }
+  S._spots=pts; return pts; }
+function supportStep(S,t,dur,from,to,level){ const P2=spotsFor(S), a=P2[from]||P2[0], b=P2[to]||P2[0];
+  const dir= from===to ? 0 : dirFromVector(-(b.x-a.x), b.z-a.z);   // dancer faces the audience: dancer's right is screen-left
+  laban("support",t,dur,dir,level); }
+
 // ---------------------------------------------------------------- organ chorale
 // Harmony = top pitch classes of a duration-weighted, exponentially fading histogram of recent melody notes.
 // Each voice holds while its note stays in the harmony and otherwise steps to the nearest chord tone.
@@ -497,6 +519,7 @@ function organBeat(t,S,pos,T){
   orgHist=orgHist.filter(h=>T-h.T<tau*4);
   orgHist.forEach(h=>{ const pc=((h.deg%L)+L)%L; w[pc]=(w[pc]||0)+h.d*Math.exp(-(T-h.T)/tau); });
   const target=Object.keys(w).map(Number).sort((a,b)=>w[b]-w[a]).slice(0,3); orgChord=target;
+  if(target.length && metric(S,pos)>=0.7){ const td2=([1,4,2,3])[target[0]%4]; if(td2!==lastTorso){ laban("torso",t,tickDur()*8,td2,1); lastTorso=td2; } }
   if(!target.length) return;
   const groupStart=metric(S,pos)>=0.8, beatTicks=4;
   organ.forEach((v,i)=>{
@@ -555,11 +578,14 @@ function scheduleFree(t,S,td){
     const n=v.idx%P.terms, a=S.terms[n], d=freeIOI(S,n), deg=modB(a,P.mod);
     const midi=degMidi(deg, i===0?69:69-12*Math.ceil(i/2)+(i%2?7:0));
     note(t,midi,d*td*0.9, i===0?0.24:0.14,"lead");
+    if(i===1){ const [gd,gl]=gestureFrom(deg,lastArm.l); laban("lArm",t,d*td,gd,gl); lastArm.l=deg; }
     if(i===0){
       if(P.groove) noiseHit(t,0.03,0.08+0.06*(d===1),"highpass",7000);
       if(P.organ){ free.cl=(free.cl||[]); free.cl.push(midi-12); if(free.cl.length>3) free.cl.shift();
         organ.slice(0,P.orgV).forEach((o,j)=>{ const m=free.cl[j]; if(m===undefined || o.midi===m) return; if(o.node) o.node.release(t); o.midi=m; o.node=organStart(t,m); o.on=true; }); }
-      const to=modB(a,3); queue.push({type:"beat",t,beat:v.idx,from:free.spot,to,rank:0,count:0,wFrom:0,wTo:0,kick:false,down:false,a,diss:1-S.order});
+      const to=modB(a,9); supportStep(S,t,d*td,free.spot,to, modB(a,3));
+      { const [gd,gl]=gestureFrom(deg,lastArm.r); laban("rArm",t,d*td,gd,gl); lastArm.r=deg; laban("head",t,d*td,1+modB(a,8),1); }
+      queue.push({type:"beat",t,beat:v.idx,from:free.spot,to,rank:0,count:0,wFrom:0,wTo:0,kick:false,down:false,a,diss:1-S.order});
       free.spot=to; queue.push({type:"note",t,n,a,d,diss:1-S.order});
     }
     v.next=T+d; v.idx++;
@@ -581,7 +607,7 @@ function scheduleTick(t){
   const B=barBeats, pos=T-barStart;
   if(pos%4===0){ // beat: ground bass, dancer step
     const beat=beatCount++, bi=Math.floor(pos/4), w=metric(S,pos), bit=modB(S.terms[beat%P.terms],2);
-    if(S.residueDance){ const prev=walk&&walk.seq===P.seq?walk.cur:1, nxt=modB(S.terms[beat%P.terms],3);
+    if(S.residueDance){ const prev=walk&&walk.seq===P.seq?walk.cur:0, nxt=modB(S.terms[beat%P.terms],5);
       walk={seq:P.seq,L:B,cur:nxt,path:[],rank:0,count:0,from:prev,to:nxt,residue:true}; walk.path[bi]=prev; walk.path[bi+1]=nxt; }
     else if(bi===0 || !walk || walk.seq!==P.seq || walk.L!==B || walk.residue){ const last=S.adj.length-1, ph=Math.floor(beat/B), [s0,t0]= ph%2===0?[0,last]:[last,0];
       walk=sampleWalk(S.adj,s0,t0,B); walk.L=B; walk.seq=P.seq; walk.from=s0; walk.to=t0; }
@@ -592,6 +618,8 @@ function scheduleTick(t){
       else if(bit===1) bass(t,45,td*4*0.9,big?0.22:0.25);                         // mod-2 ground in the bass
     }
     organBeat(t,S,pos,T);
+    { const fr=walk.path[bi], to=walk.path[bi+1]; const lv= pos===0 ? 2 : (P.accents && metric(S,pos)<0.5 ? 0 : 1);
+      supportStep(S,t,td*4,fr,to,lv); if(pos===0){ labanBars.push(t); if(labanBars.length>80) labanBars.shift(); } }
     queue.push({type:"beat",t,beat,from:walk.path[bi],to:walk.path[bi+1],rank:walk.rank,count:walk.count,wFrom:walk.from,wTo:walk.to,
                 kick:kickNow,down:pos===0,a:S.terms[beat%P.terms],diss:lastDiss});
   }
@@ -608,11 +636,14 @@ function scheduleTick(t){
       const deg=modB(a,P.mod), len=d*td;
       orgHist.push({deg,d,T});
       note(t,degMidi(deg,69),len*1.05,0.27*vel,"lead");
+      if(P.voices<2 || d<2){ const [gd,gl]=gestureFrom(deg,lastArm.r); laban("rArm",t,len,gd,gl); laban("lArm",t,len,MIRROR[gd],gl); lastArm.r=lastArm.l=deg; }
       if(d>=2){ const cs=S.c||[1,1,1], maxC=Math.max(...cs.map(Math.abs))||1;
         for(let i=1;i<P.voices;i++){ const ci=cs[i-1], k=n-i*P.unit; if(ci===undefined || ci===0 || k<0) continue;
           let dv=modB(S.terms[k],P.mod); if(ci<0) dv=-dv;
+          if(i<=2){ const side=i===1?"r":"l"; let [gd,gl]=gestureFrom(dv,lastArm[side]); if(ci<0) gd=MIRROR[gd]; laban(i===1?"rArm":"lArm",t,len,gd,gl); lastArm[side]=dv; }
           note(t,degMidi(dv,69)+INTERVALS[P.interval][i],len*1.05,0.19*Math.abs(ci)/maxC*vel,"voice"); } }
       lastDiss=S.err?Math.min(1,Math.abs(S.err(n))):0;
+      { const hd= lastDiss>0.15 ? (n%2?3:4) : 0; if(hd!==lastHead){ laban("head",t,len,hd,1); lastHead=hd; } }
       if(P.inner && lastDiss>0.03) note(t,degMidi(deg,69)+1,len,0.11*lastDiss,"inner");
     }
     queue.push({type:"note",t,n,a,d,diss:lastDiss});
@@ -625,7 +656,8 @@ $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
   organReset(); if(P.orgS==="pipe") preloadOrgan();
-  $("astat2").textContent=""; ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; free=null; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
+  $("astat2").textContent=""; ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; free=null;
+  LB=[]; labanBars=[]; lastArm={r:0,l:0}; lastTorso=-1; lastHead=-1; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
 
@@ -659,41 +691,94 @@ function drawStrip(S,n){
     g2.fillStyle=`hsla(${hue(r)},75%,${i===32?68:45}%,${i===32?1:0.75})`; g2.fillRect(i*cw+1,y,cw-2,h); }
   g2.strokeStyle="#fff"; g2.lineWidth=2; g2.strokeRect(32*cw,y-2,cw,h+4);
 }
+// stage: perspective floor with the sequence's locations around an ellipse
+function stageXY(p){ const cx=W*0.5, fy=H*0.74, sx=Math.min(W*0.3,380), sz=H*0.11; return [cx+p.x*sx, fy+p.z*sz, 1+p.z*0.18]; }
 function drawFloor(S,ev){
-  const n=S.spots.length, fy=H*0.78, A=S.adj||S.spots.map(()=>S.spots.map(()=>0));
-  g2.lineWidth=3;
-  for(let u=0;u<n;u++) for(let v=u+1;v<n;v++) if(A[u][v]||A[v][u]){ g2.strokeStyle="rgba(95,227,255,.35)"; g2.beginPath(); g2.moveTo(spotX(u,n),fy); g2.lineTo(spotX(v,n),fy); g2.stroke(); }
-  for(let u=0;u<n;u++){
-    const x=spotX(u,n), on=ev && ev.to===u;
-    if(A[u][u]){ g2.strokeStyle="rgba(255,95,210,.55)"; g2.beginPath(); g2.ellipse(x,fy+22,26,11,0,0,Math.PI*2); g2.stroke(); }
-    g2.fillStyle=on?"rgba(255,255,255,.9)":"rgba(255,255,255,.25)"; g2.beginPath(); g2.ellipse(x,fy,34,9,0,0,Math.PI*2); g2.fill();
-    g2.fillStyle="rgba(244,236,255,.75)"; g2.font="12px system-ui"; g2.textAlign="center"; g2.fillText(S.spots[u]+(A[u][u]?" · hold":"")+(S.residueDance?" = "+u+" mod 3":""),x,fy+48);
-  }
+  const pts=spotsFor(S), A=S.adj;
+  g2.lineWidth=2.5;
+  if(A) for(let u=0;u<pts.length;u++) for(let v=u+1;v<pts.length;v++) if(A[u][v]||A[v][u]){ const [x1,y1]=stageXY(pts[u]), [x2,y2]=stageXY(pts[v]);
+    g2.strokeStyle="rgba(95,227,255,.3)"; g2.beginPath(); g2.moveTo(x1,y1); g2.lineTo(x2,y2); g2.stroke(); }
+  pts.forEach((p,u)=>{ const [x,y,sc]=stageXY(p), on=ev && ev.to===u;
+    if(A && A[u][u]){ g2.strokeStyle="rgba(255,95,210,.5)"; g2.beginPath(); g2.ellipse(x,y+12*sc,22*sc,8*sc,0,0,Math.PI*2); g2.stroke(); }
+    g2.fillStyle=on?"rgba(255,255,255,.85)":"rgba(255,255,255,.18)"; g2.beginPath(); g2.ellipse(x,y,28*sc,8*sc,0,0,Math.PI*2); g2.fill();
+    g2.fillStyle="rgba(244,236,255,.6)"; g2.font="11px system-ui"; g2.textAlign="center";
+    g2.fillText(A? (S.spots&&S.spots[u]||String(u))+(A[u][u]?" · hold":"") : `${u} mod ${pts.length}`, x, y+30*sc); });
 }
-function limb(x,y,len,ang){ const x2=x+len*Math.sin(ang), y2=y+len*Math.cos(ang); g2.beginPath(); g2.moveTo(x,y); g2.lineTo(x2,y2); g2.stroke(); return [x2,y2]; }
+// pose from the Laban score: the symbol active in each column, eased in over its first moments
+function activeSym(col,now){ let cur=null, prev=null; for(let i=LB.length-1;i>=0;i--){ const e=LB[i]; if(e.col!==col || e.t>now) continue; if(!cur) cur=e; else { prev=e; break; } } return [cur,prev]; }
+function armVec(dir,level,side){ // screen space: x right, y up, z toward audience
+  const [r,f]=LVEC[dir], y=[-0.85,0,0.9][level];
+  if(dir===0) return level===2?[0,1,0]: level===0?[0,-1,0]:[side*0.25,-0.2,0.55];
+  const v=[-r*(1-Math.abs(y)*0.5), y, f*(1-Math.abs(y)*0.5)]; const m=Math.hypot(...v)||1; return v.map(c=>c/m); }
+const lerp=(a,b,u)=>a+(b-a)*u, lerp3=(a,b,u)=>a.map((x,i)=>lerp(x,b[i],u)), ease=u=>u<0?0:u>1?1:u*u*(3-2*u);
+function colState(col,now,fn,dflt){ const [c,p]=activeSym(col,now); if(!c) return dflt; const u=ease((now-c.t)/Math.max(0.08,Math.min(0.3,c.dur*0.6)));
+  return lerp3(p?fn(p):dflt, fn(c), u); }
 function drawDancer(S,ev,prog){
-  const n=S.spots.length, fy=H*0.78, sc=Math.min(1.25,H/700);
-  const tMove=Math.min(1,prog/0.6), e=tMove<.5?2*tMove*tMove:1-Math.pow(-2*tMove+2,2)/2;
-  const x=spotX(ev.from,n)+(spotX(ev.to,n)-spotX(ev.from,n))*e, hold=ev.from===ev.to;
-  const jit=()=> (ev.diss*0.35)*(Math.random()-0.5);
-  const bounce=Math.sin(Math.PI*Math.min(1,prog))*(ev.kick?14:7)*sc;
-  const leg=58*sc, torso=62*sc, arm=46*sc;
-  const jump= ev.down ? Math.sin(Math.PI*Math.min(1,prog*1.6))*38*sc : 0;
-  const hipY=fy-leg-4+(-bounce*0.4)-jump+ (ev.kick?4*sc*(1-prog):0);
-  const dir=Math.sign(ev.to-ev.from)||1, swing=Math.sin(Math.PI*prog);
-  const spin=hold?Math.cos(2*Math.PI*prog):1;
-  g2.save(); g2.translate(x,0); g2.scale(hold?Math.max(0.25,Math.abs(spin)):1,1);
-  g2.lineCap="round"; g2.strokeStyle=`hsl(${hue(modB(ev.a,12))},90%,82%)`; g2.shadowColor=g2.strokeStyle; g2.shadowBlur=18; g2.lineWidth=8*sc;
-  const lean=hold?0:0.18*dir*swing;
-  const shY=hipY-torso*Math.cos(lean), shX=-torso*Math.sin(lean);
-  g2.beginPath(); g2.moveTo(0,hipY); g2.lineTo(shX,shY); g2.stroke();
-  if(hold){ limb(0,hipY,leg,-0.18+jit()); limb(0,hipY,leg,0.18+jit()); }
-  else { limb(0,hipY,leg,0.55*swing*dir+jit()); limb(0,hipY,leg,-0.35*swing*dir+jit()); }
-  if(hold){ const up=Math.PI-0.5-0.25*Math.sin(2*Math.PI*prog); limb(shX,shY,arm,up+jit()); limb(shX,shY,arm,-up+jit()); }
-  else { const pump=ev.kick?0.9:0.4; limb(shX,shY,arm,Math.PI*0.5*dir*swing+pump+jit()); limb(shX,shY,arm,-pump-0.6*swing*dir+jit()); }
-  g2.beginPath(); g2.arc(shX,shY-20*sc,15*sc,0,Math.PI*2); g2.fillStyle=g2.strokeStyle; g2.fill();
+  const now=ctx?ctx.currentTime:0, pts=spotsFor(S);
+  const [sc]=activeSym("support",now);
+  let pos=pts[ev.to]||pts[0];
+  if(sc && timer){ const u=ease((now-sc.t)/Math.max(0.1,sc.dur*0.7)); const a=pts[ev.from]||pos, b=pts[ev.to]||pos; pos={x:lerp(a.x,b.x,u), z:lerp(a.z,b.z,u)}; }
+  const [X,Y,s0]=stageXY(pos), k=Math.min(1.2,H/720)*s0;
+  const level= sc&&timer ? sc.level : 1, stepping = sc && timer && sc.dir!==0 && (now-sc.t)<sc.dur*0.8;
+  const jit=()=> timer ? (ev.diss||0)*0.12*(Math.random()-0.5) : 0;
+  const leg=56*k, torso=60*k, arm=44*k, yaw=0.38, proj=(p)=>[X+(p[0]*Math.cos(yaw)+p[2]*Math.sin(yaw)), Y-p[1]];
+  const hipH= leg*(level===0?0.8: level===2?1.08:0.97) + (ev.down&&timer? Math.sin(Math.PI*Math.min(1,prog*1.6))*30*k:0);
+  const tv=colState("torso",now,e=>{ const [r,f]=LVEC[e.dir]; return [-r*0.3,0,f*0.3]; },[0,0,0]);
+  const hip=[0,hipH,0], chest=[tv[0]*torso, hipH+torso*0.96, tv[2]*torso];
+  const sh=w=>[chest[0]+w*14*k, chest[1]-4*k, chest[2]];
+  const rV=colState("rArm",now,e=>armVec(e.dir,e.level,-1),[0,-1,0]), lV=colState("lArm",now,e=>armVec(e.dir,e.level,1),[0,-1,0]);
+  const handR=sh(-1).map((c,i)=>c+rV[i]*arm+(i===0?jit()*arm:0)), handL=sh(1).map((c,i)=>c+lV[i]*arm+(i===0?jit()*arm:0));
+  const elbow=(s,h,w)=>[(s[0]+h[0])/2+w*6*k,(s[1]+h[1])/2-4*k,(s[2]+h[2])/2];
+  const stride= stepping ? Math.sin(Math.PI*Math.min(1,(now-sc.t)/sc.dur))*0.45 : 0, fd=sc? LVEC[sc.dir] : [0,0];
+  const foot=w=>[w*10*k + fd[0]*stride*leg*w, level===2?6*k:0, fd[1]*stride*leg*w];
+  const knee=(f,w)=>[(hip[0]+f[0])/2+w*4*k, (hip[1]+f[1])/2, (hip[2]+f[2])/2 + (level===0?14*k:2*k)];
+  const hv=colState("head",now,e=>{ const [r,f]=LVEC[e.dir]; return [-r,0,f]; },[0,0,1]);
+  const col=`hsl(${hue(modB(ev.a||0n,12))},90%,82%)`;
+  g2.save(); g2.lineCap="round"; g2.lineJoin="round"; g2.strokeStyle=col; g2.shadowColor=col; g2.shadowBlur=16; g2.lineWidth=7*k;
+  const seg=(...ps)=>{ g2.beginPath(); ps.forEach((p,i)=>{ const [x,y]=proj(p); i?g2.lineTo(x,y):g2.moveTo(x,y); }); g2.stroke(); };
+  const fR=foot(-1), fL=foot(1); seg(fR,knee(fR,-1),hip); seg(fL,knee(fL,1),hip); seg(hip,chest);
+  seg(sh(-1),elbow(sh(-1),handR,-1),handR); seg(sh(1),elbow(sh(1),handL,1),handL); seg(sh(-1),sh(1));
+  const hc=[chest[0],chest[1]+20*k,chest[2]], [hx,hy]=proj(hc);
+  g2.beginPath(); g2.arc(hx,hy,13*k,0,Math.PI*2); g2.fillStyle=col; g2.fill();
+  g2.shadowBlur=0; g2.strokeStyle="rgba(20,8,43,.8)"; g2.lineWidth=3*k; const [nx,ny]=proj([hc[0]+hv[0]*11*k,hc[1],hc[2]+hv[2]*11*k]); g2.beginPath(); g2.moveTo(hx,hy); g2.lineTo(nx,ny); g2.stroke();
   g2.restore();
-  return [x,shY];
+  return proj(chest);
+}
+// Laban staff (simplified symbols): read bottom to top; the top line is now and the past scrolls down
+const LCOLS=["lArm","torso","support","head","rArm"], LCOLNAME={lArm:"L arm",torso:"torso",support:"steps",head:"head",rArm:"R arm"};
+function labanSymbol(x,y,w,h,dir,level){
+  g2.beginPath(); const t=y-h, b=y, l=x, r=x+w, m=x+w/2, cut=Math.min(w*0.45,h*0.35);
+  switch(dir){
+    case 0: g2.rect(l,t,w,h); break;
+    case 1: g2.moveTo(l,b); g2.lineTo(l,t+cut); g2.lineTo(m-w*0.12,t+cut); g2.lineTo(m-w*0.12,t); g2.lineTo(r,t); g2.lineTo(r,b); g2.closePath(); break;
+    case 2: g2.moveTo(l,t); g2.lineTo(r,t); g2.lineTo(r,b-cut); g2.lineTo(m+w*0.12,b-cut); g2.lineTo(m+w*0.12,b); g2.lineTo(l,b); g2.closePath(); break;
+    case 3: g2.moveTo(r,t); g2.lineTo(r,b); g2.lineTo(l,(t+b)/2); g2.closePath(); break;
+    case 4: g2.moveTo(l,t); g2.lineTo(l,b); g2.lineTo(r,(t+b)/2); g2.closePath(); break;
+    case 5: g2.moveTo(r,t); g2.lineTo(r,b); g2.lineTo(l,b); g2.lineTo(l,t+cut); g2.closePath(); break;
+    case 6: g2.moveTo(l,t); g2.lineTo(l,b); g2.lineTo(r,b); g2.lineTo(r,t+cut); g2.closePath(); break;
+    case 7: g2.moveTo(l,t); g2.lineTo(r,t); g2.lineTo(r,b); g2.lineTo(l,b-cut); g2.closePath(); break;
+    case 8: g2.moveTo(l,t); g2.lineTo(r,t); g2.lineTo(r,b-cut); g2.lineTo(l,b); g2.closePath(); break;
+  }
+  g2.strokeStyle="rgba(244,236,255,.85)"; g2.lineWidth=1.3;
+  if(level===0){ g2.fillStyle="rgba(244,236,255,.85)"; g2.fill(); }   // low: blackened (here: filled)
+  g2.stroke();
+  if(level===1){ g2.fillStyle="rgba(244,236,255,.9)"; g2.beginPath(); g2.arc(m,y-h/2,1.8,0,Math.PI*2); g2.fill(); } // middle: dot
+  if(level===2){ g2.save(); g2.clip(); g2.lineWidth=1; for(let q=-h;q<w+h;q+=5){ g2.beginPath(); g2.moveTo(l+q,b); g2.lineTo(l+q+h,t); g2.stroke(); } g2.restore(); } // high: striped
+}
+function drawLaban(S){
+  const now=ctx?ctx.currentTime:0, cw=17, x0=18, top=Math.max(150,H*0.3), bottom=H-160, pxs=58, w=LCOLS.length*cw;
+  g2.fillStyle="rgba(20,12,40,.72)"; g2.fillRect(x0-8,top-26,w+16,bottom-top+52);
+  g2.strokeStyle="rgba(244,236,255,.3)"; g2.lineWidth=1;
+  for(let i=0;i<=LCOLS.length;i++){ g2.beginPath(); g2.moveTo(x0+i*cw,top); g2.lineTo(x0+i*cw,bottom); g2.stroke(); }
+  g2.strokeStyle="rgba(244,236,255,.8)"; g2.lineWidth=2; g2.beginPath(); g2.moveTo(x0+2.5*cw,top); g2.lineTo(x0+2.5*cw,bottom); g2.stroke();
+  g2.strokeStyle="rgba(255,95,210,.9)"; g2.beginPath(); g2.moveTo(x0-6,top); g2.lineTo(x0+w+6,top); g2.stroke();
+  g2.fillStyle="rgba(244,236,255,.7)"; g2.font="10px system-ui"; g2.textAlign="center"; g2.fillText("now ↑ Laban",x0+w/2,top-9);
+  g2.save(); g2.beginPath(); g2.rect(x0-8,top,w+16,bottom-top); g2.clip();
+  labanBars.forEach(bt=>{ const y=top+(now-bt)*pxs; if(y<top||y>bottom) return; g2.strokeStyle="rgba(244,236,255,.55)"; g2.lineWidth=1.5; g2.beginPath(); g2.moveTo(x0,y); g2.lineTo(x0+w,y); g2.stroke(); });
+  LB.forEach(e=>{ const ci=LCOLS.indexOf(e.col); if(ci<0 || e.t>now) return; const y=top+(now-e.t)*pxs, h=Math.max(6,e.dur*pxs-2); if(y-h>bottom) return;
+    labanSymbol(x0+ci*cw+2, y, cw-4, h, e.dir, e.level); });
+  g2.restore();
+  g2.fillStyle="rgba(244,236,255,.6)"; g2.font="9px system-ui"; LCOLS.forEach((c,i)=>{ g2.save(); g2.translate(x0+i*cw+cw/2-2,bottom+6); g2.rotate(Math.PI/3); g2.textAlign="left"; g2.fillText(LCOLNAME[c],0,0); g2.restore(); });
 }
 const fmtBig=x=>{ const neg=x<0n, s=(neg?-x:x).toString(); const out= s.length<=9? s : s[0]+"."+s.slice(1,3)+"e"+(s.length-1); return (neg?"−":"")+out; };
 let cardKey="";
@@ -737,7 +822,7 @@ function updateMath(S,ev){
    `<div class="row">Order ${S.order.toFixed(2)} — ${S.orderWhy}</div>`+
    `<div class="row">Meter: ${S.free?"free time (no generator found): notes spaced by the sequence's own jumps":(S.period?S.period+"/4":"additive, this bar "+barBeats+"/4")+" — "+S.meterWhy}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
    `<div class="row">Organ: ${P.organ? (organ.filter(v=>v.on).map(v=>noteName(v.midi)).join(" ")||"resting")+" · chord tones "+orgChord.map(pc=>noteName(degMidi(pc,57)).replace(/\d+$/,"")).join(" ") : "off"}</div>`+
-   `<div class="row">Dancer: ${S.free?"twitches to a(n) mod 3 on each note":S.residueDance?"steps to the spot a(n) mod 3 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${barBeats} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
+   `<div class="row">Dancer, from the Laban score: ${S.free?"steps to spot a(n) mod 9 on each note":S.residueDance?"steps to spot a(n) mod 5 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${barBeats} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
 }
 let curBeat=null, curNote=null, lastNote=-1;
 function frame(){
@@ -753,7 +838,7 @@ function frame(){
   const n= curNote && timer ? curNote.n : 0;
   if(P.bg) drawBackground(S,(ev.beat+Math.min(1,prog))/(S.period||6),Math.min(1,pulse),n);
   drawStrip(S,n);
-  if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog));
+  if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog)); if(P.laban) drawLaban(S);
     if(!idle && ev.beat!==lastStep){ lastStep=ev.beat; const cnt=ev.down?22:ev.kick?12:4;
       for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
   if(curNote && timer && curNote.n!==lastNote){ lastNote=curNote.n; showCard(S,curNote.n); if(P.math) updateMath(S,{...ev,...curNote}); }
