@@ -485,7 +485,9 @@ function gestureFrom(deg,prevDeg){ if(deg===prevDeg) return [0,1]; const up=deg>
   return [1+(((deg%8)+8)%8), big?(up?2:0):1]; }
 // floor locations: as many as the structure needs, placed around an ellipse (z>0 is toward the audience)
 function spotsFor(S){ const k=S.adj?S.adj.length:(S.free?9:5); if(S._spots && S._spots.length===k) return S._spots;
-  const pts=[]; for(let i=0;i<k;i++){ const a= k===2 ? (i?0:Math.PI) : Math.PI/2+2*Math.PI*i/k; pts.push({x:Math.cos(a)*0.95, z:Math.sin(a)*0.8}); }
+  // in stride units: neighbouring locations are exactly one stride apart (chord = 2R sin(π/k) = 1)
+  const R= k===2 ? 0.5 : 1/(2*Math.sin(Math.PI/k));
+  const pts=[]; for(let i=0;i<k;i++){ const a= k===2 ? (i?0:Math.PI) : Math.PI/2+2*Math.PI*i/k; pts.push({x:Math.cos(a)*R, z:Math.sin(a)*R}); }
   S._spots=pts; return pts; }
 function supportStep(S,t,dur,from,to,level){ const P2=spotsFor(S), a=P2[from]||P2[0], b=P2[to]||P2[0];
   const dir= from===to ? 0 : dirFromVector(-(b.x-a.x), b.z-a.z);   // dancer faces the audience: dancer's right is screen-left
@@ -692,7 +694,8 @@ function drawStrip(S,n){
   g2.strokeStyle="#fff"; g2.lineWidth=2; g2.strokeRect(32*cw,y-2,cw,h+4);
 }
 // stage: perspective floor with the sequence's locations around an ellipse
-function stageXY(p){ const cx=W*0.5, fy=H*0.74, sx=Math.min(W*0.3,380), sz=H*0.11; return [cx+p.x*sx, fy+p.z*sz, 1+p.z*0.18]; }
+const STRIDE=()=>Math.min(W,H)*0.11;  // one stride in pixels, matched to the dancer's leg length
+function stageXY(p){ const cx=W*0.5, fy=H*0.72, s=STRIDE(); return [cx+p.x*s, fy+p.z*s*0.42, 1+p.z*0.08]; }
 function drawFloor(S,ev){
   const pts=spotsFor(S), A=S.adj;
   g2.lineWidth=2.5;
@@ -713,13 +716,18 @@ function armVec(dir,level,side){ // screen space: x right, y up, z toward audien
 const lerp=(a,b,u)=>a+(b-a)*u, lerp3=(a,b,u)=>a.map((x,i)=>lerp(x,b[i],u)), ease=u=>u<0?0:u>1?1:u*u*(3-2*u);
 function colState(col,now,fn,dflt){ const [c,p]=activeSym(col,now); if(!c) return dflt; const u=ease((now-c.t)/Math.max(0.08,Math.min(0.3,c.dur*0.6)));
   return lerp3(p?fn(p):dflt, fn(c), u); }
+const DANCE={};
 function drawDancer(S,ev,prog){
   const now=ctx?ctx.currentTime:0, pts=spotsFor(S);
   const [sc]=activeSym("support",now);
-  let pos=pts[ev.to]||pts[0];
-  if(sc && timer){ const u=ease((now-sc.t)/Math.max(0.1,sc.dur*0.7)); const a=pts[ev.from]||pos, b=pts[ev.to]||pos; pos={x:lerp(a.x,b.x,u), z:lerp(a.z,b.z,u)}; }
+  // walk toward the current location at a steady pace (about one stride per beat), never teleporting
+  const tgt=pts[ev.to]||pts[0], tnow=performance.now()/1000, dt=Math.min(0.1,tnow-(DANCE.last||tnow)); DANCE.last=tnow;
+  if(!DANCE.p || DANCE.seq!==S.id || DANCE.k!==pts.length){ DANCE.p={x:tgt.x,z:tgt.z}; DANCE.seq=S.id; DANCE.k=pts.length; DANCE.dist=0; DANCE.dir=[0,1]; }
+  const vmax=1.1/(tickDur()*4), ddx=tgt.x-DANCE.p.x, ddz=tgt.z-DANCE.p.z, dd=Math.hypot(ddx,ddz); let moving=false;
+  if(dd>1e-3 && timer){ const st=Math.min(dd,vmax*dt); DANCE.p.x+=ddx/dd*st; DANCE.p.z+=ddz/dd*st; DANCE.dist+=st; moving=true; DANCE.dir=[ddx/dd,ddz/dd]; }
+  const pos=DANCE.p;
   const [X,Y,s0]=stageXY(pos), k=Math.min(1.2,H/720)*s0;
-  const level= sc&&timer ? sc.level : 1, stepping = sc && timer && sc.dir!==0 && (now-sc.t)<sc.dur*0.8;
+  const level= sc&&timer ? sc.level : 1;
   const jit=()=> timer ? (ev.diss||0)*0.12*(Math.random()-0.5) : 0;
   const leg=56*k, torso=60*k, arm=44*k, yaw=0.38, proj=(p)=>[X+(p[0]*Math.cos(yaw)+p[2]*Math.sin(yaw)), Y-p[1]];
   const hipH= leg*(level===0?0.8: level===2?1.08:0.97) + (ev.down&&timer? Math.sin(Math.PI*Math.min(1,prog*1.6))*30*k:0);
@@ -729,7 +737,7 @@ function drawDancer(S,ev,prog){
   const rV=colState("rArm",now,e=>armVec(e.dir,e.level,-1),[0,-1,0]), lV=colState("lArm",now,e=>armVec(e.dir,e.level,1),[0,-1,0]);
   const handR=sh(-1).map((c,i)=>c+rV[i]*arm+(i===0?jit()*arm:0)), handL=sh(1).map((c,i)=>c+lV[i]*arm+(i===0?jit()*arm:0));
   const elbow=(s,h,w)=>[(s[0]+h[0])/2+w*6*k,(s[1]+h[1])/2-4*k,(s[2]+h[2])/2];
-  const stride= stepping ? Math.sin(Math.PI*Math.min(1,(now-sc.t)/sc.dur))*0.45 : 0, fd=sc? LVEC[sc.dir] : [0,0];
+  const stride= moving ? Math.sin(DANCE.dist*Math.PI)*0.4 : 0, fd=[-DANCE.dir[0], DANCE.dir[1]];   // legs swing with distance covered
   const foot=w=>[w*10*k + fd[0]*stride*leg*w, level===2?6*k:0, fd[1]*stride*leg*w];
   const knee=(f,w)=>[(hip[0]+f[0])/2+w*4*k, (hip[1]+f[1])/2, (hip[2]+f[2])/2 + (level===0?14*k:2*k)];
   const hv=colState("head",now,e=>{ const [r,f]=LVEC[e.dir]; return [-r,0,f]; },[0,0,1]);
@@ -805,7 +813,7 @@ const MAX_A=390000;
 $("rand").onclick=async()=>{ for(let k=0;k<6;k++){ const id="A"+String(1+Math.floor(Math.random()*MAX_A)).padStart(6,"0"); if(await loadSeq(id)) return; } };
 $("cur").addEventListener("keydown",e=>{ if(e.key==="Enter"){ loadSeq($("cur").value); $("cur").blur(); } });
 $("seq").addEventListener("input",()=>{ navId=P.seq; $("cur").value=P.seq; location.hash=P.seq; $("astat2").textContent=""; });
-if(/^#A?\d{1,6}$/i.test(location.hash)) loadSeq(location.hash.slice(1));
+if(/^#A?\d{1,6}$/i.test(location.hash)) setTimeout(()=>loadSeq(location.hash.slice(1)),0);   // after the page has finished setting up
 function updateMath(S,ev){
   const f=v=>v.toFixed(8);
   const rec=S.rec ? S.cq.map(([nn,dd],i)=>{ const v=Number(nn)/Number(dd); const mag=Math.abs(v), str=dd===1n?String(babs(nn)):`${babs(nn)}/${dd}`;
