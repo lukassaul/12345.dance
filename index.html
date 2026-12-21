@@ -125,7 +125,7 @@
     <select id="orgS"><option value="drawbar">drawbar (synth)</option><option value="pipe">pipe (samples, looped)</option></select>
     <div class="chk"><input type="checkbox" id="inner" checked><span>Binet inner voices</span></div>
     <div class="chk"><input type="checkbox" id="ground" checked><span>Ground bass (a(n) mod 2)</span></div>
-    <div class="chk"><input type="checkbox" id="groove" checked><span>Substitution groove</span></div>
+    <div class="chk"><input type="checkbox" id="groove"><span>Substitution groove</span></div>
     <div class="chk"><input type="checkbox" id="accents" checked><span>Metric accents (bar of mod-2 period)</span></div>
     <div class="sep"></div>
     <div class="chk"><input type="checkbox" id="loop"><span>Loop</span></div>
@@ -254,7 +254,7 @@ function findMeter(S, per){
     for(const r of real) for(const k of [0,1,-1,2,-2]){ const x=(r[0]-k)/2; if(Math.abs(x)>1) continue;
       const t=Math.acos(x)/Math.PI;
       for(let q=3;q<=12;q++){ const p=Math.round(t*q); if(p>0 && p<q && igcd(p,q)===1 && Math.abs(t-p/q)<1e-9)
-        return {q, why:`hidden rotation: root ${r[0].toFixed(5)} = ${k?k+" + ":""}2cos(${p===1?"":p}π/${q})`}; } }
+        return {q, p, why:`hidden rotation: root ${r[0].toFixed(5)} = ${k?k+" + ":""}2cos(${p===1?"":p}π/${q})`}; } }
   }
   for(const m of [2,3,5,4,7]){ const p=per(m); if(p>=3 && p<=12) return {q:p, why:`a(n) mod ${m} repeats every ${p}`}; }
   if(S.rec){
@@ -325,7 +325,7 @@ function profile(id, name, terms, offset, extra={}){
     for(let p=2;p<=12;p++){ const skip=Math.min(4,r.length-3*p); if(skip<0) break; let ok=true; for(let i=skip;i+p<r.length;i++) if(r[i]!==r[i+p]){ ok=false; break; } if(ok && r.length>=skip+3*p) return p; } return 0; };
   S.ground = per(2) || per(3) || 0;                       // residue period: drives the bass line
   if(!S.rec){ const h=fitHolonomic(S.terms); if(h){ S.holo=h; } }
-  const mt=findMeter(S, per); S.period=mt.q; S.meterWhy=mt.why;
+  const mt=findMeter(S, per); S.period=mt.q; S.meterWhy=mt.why; S.meterP=mt.p||1;
   if(S.rec){ S.order=1; S.orderWhy="exact linear recurrence"; }
   else if(S.holo){ S.order=0.75; S.orderWhy=`polynomial-coefficient recurrence (order ${S.holo.r}, degree ${S.holo.d})`; }
   else if(S.period && !mt.stat){ S.order=0.6; S.orderWhy="periodic residues"; }
@@ -550,7 +550,9 @@ organReset();
 // sequence's mean leap; while the growth ratio is still settling toward the growth constant, a quarter.
 // No note crosses a beat-group boundary, so every downbeat and group start is freshly articulated.
 let T=0, melTick=0, mIdx=0, beatCount=0, eighthCount=0, lastDiss=0;
-let barStart=0, barBeats=4;
+let barStart=0, barBeats=4, barNo=-1;
+// the hidden rotation, made audible: each bar's bass root advances p steps through q (around the scale)
+function barRoot(S){ const q=S.period||7, p=S.meterP||1; return ((barNo*p)%q+q)%q; }
 function groups(B){ if(B<=3) return [B]; const g=[]; let r=B; while(r>3){ g.push(2); r-=2; } g.push(r); return g; }
 function metric(S,pos){ if(pos===0) return 1; let acc=0; for(const g of groups(barBeats)){ if(pos===acc*4) return 0.7; acc+=g; }
   return pos%4===0?0.45 : pos%2===0?0.3 : 0.22; }
@@ -605,7 +607,7 @@ function scheduleTick(t){
   const done = S.free ? (free && free.voices[0].idx>=S.terms.length) : (mIdx>=S.terms.length && T>=melTick);
   if(!P.loop && done){ endPiece(t); return; }
   if(S.free){ scheduleFree(t,S,td); return; }
-  if(T===0 || T-barStart>=4*barBeats){ barStart=T; barBeats=barLength(S,beatCount); }
+  if(T===0 || T-barStart>=4*barBeats){ barStart=T; barBeats=barLength(S,beatCount); barNo++; }
   const B=barBeats, pos=T-barStart;
   if(pos%4===0){ // beat: ground bass, dancer step
     const beat=beatCount++, bi=Math.floor(pos/4), w=metric(S,pos), bit=modB(S.terms[beat%P.terms],2);
@@ -616,13 +618,14 @@ function scheduleTick(t){
     const big=P.accents, gi=beatInGroup(S,pos), groupStart=gi===0;
     let kickNow=false;
     if(!P.raw && P.ground){
-      if(pos===0){ kick(t,1); kickNow=true; bass(t,33,td*4*0.95,big?0.42:0.3); }  // the one percussion hit: the 1
-      else if(bit===1) bass(t,45,td*4*0.9,big?0.22:0.25);                         // mod-2 ground in the bass
+      const rootMidi=degMidi(barRoot(S),45)-12;
+      if(pos===0){ kick(t,1.25); kickNow=true; bass(t,rootMidi,td*4*0.95,big?0.5:0.35); }  // the one percussion hit: the 1, with the rotating root
+      else if(bit===1) bass(t,rootMidi+12,td*4*0.9,big?0.2:0.24);                         // mod-2 ground in the bass, on the same root
     }
     organBeat(t,S,pos,T);
     { const fr=walk.path[bi], to=walk.path[bi+1]; const lv= pos===0 ? 2 : (P.accents && metric(S,pos)<0.5 ? 0 : 1);
       supportStep(S,t,td*4,fr,to,lv); if(pos===0){ labanBars.push(t); if(labanBars.length>80) labanBars.shift(); } }
-    queue.push({type:"beat",t,beat,from:walk.path[bi],to:walk.path[bi+1],rank:walk.rank,count:walk.count,wFrom:walk.from,wTo:walk.to,
+    queue.push({type:"beat",t,beat,bi,B,bar:barNo,from:walk.path[bi],to:walk.path[bi+1],rank:walk.rank,count:walk.count,wFrom:walk.from,wTo:walk.to,
                 kick:kickNow,down:pos===0,a:S.terms[beat%P.terms],diss:lastDiss});
   }
   if(pos%2===0 && P.groove && !P.raw){ const ch=S.word[eighthCount++%S.word.length], v=P.accents?Math.min(1,metric(S,pos)*1.3):0.6;
@@ -632,12 +635,14 @@ function scheduleTick(t){
   if(T>=melTick){
     const n=mIdx%P.terms, a=S.terms[n];
     let d= P.raw ? 2 : chooseDur(S,n); const room=roomLeft(S,pos); if(!P.raw && d>room) d=room;
-    const w=P.accents?0.35+0.75*metric(S,pos):0.7, vel=w*(d>=4?1.1:1);
+    const w=P.accents?0.35+0.75*metric(S,pos):0.7, vel=w*(d>=4?1.1:1)*(pos===0?1.25:1);
+    const breath= !P.raw && pos+d>=4*barBeats ? 0.55 : 1.05;   // the note before the 1 is shortened: the phrase breathes
     if(P.raw){ note(t,60+modB(a,12),d*td*0.95,0.3,"lead"); }
     else {
       const deg=modB(a,P.mod), len=d*td;
       orgHist.push({deg,d,T});
-      note(t,degMidi(deg,69),len*1.05,0.27*vel,"lead");
+      note(t,degMidi(deg,69),len*breath,0.27*vel,"lead");
+      if(pos===0) note(t,degMidi(deg,69)-12,len*breath,0.14*vel,"voice");   // downbeat doubled an octave below
       if(P.voices<2 || d<2){ const [gd,gl]=gestureFrom(deg,lastArm.r); laban("rArm",t,len,gd,gl); laban("lArm",t,len,MIRROR[gd],gl); lastArm.r=lastArm.l=deg; }
       if(d>=2){ const cs=S.c||[1,1,1], maxC=Math.max(...cs.map(Math.abs))||1;
         for(let i=1;i<P.voices;i++){ const ci=cs[i-1], k=n-i*P.unit; if(ci===undefined || ci===0 || k<0) continue;
@@ -658,7 +663,7 @@ $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
   organReset(); if(P.orgS==="pipe") preloadOrgan();
-  $("astat2").textContent=""; ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; free=null;
+  $("astat2").textContent=""; ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; barNo=-1; free=null;
   LB=[]; labanBars=[]; lastArm={r:0,l:0}; lastTorso=-1; lastHead=-1; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
@@ -751,6 +756,32 @@ function drawDancer(S,ev,prog){
   g2.shadowBlur=0; g2.strokeStyle="rgba(20,8,43,.8)"; g2.lineWidth=3*k; const [nx,ny]=proj([hc[0]+hv[0]*11*k,hc[1],hc[2]+hv[2]*11*k]); g2.beginPath(); g2.moveTo(hx,hy); g2.lineTo(nx,ny); g2.stroke();
   g2.restore();
   return proj(chest);
+}
+// Meter, made visible: the hidden rotation as a dial (hand turns 2πp/q per beat, tracing the star polygon {q/p}),
+// the beat dots grouped as played, and the reasoning in words.
+function drawMeter(S,ev){
+  const card=document.getElementById("card").getBoundingClientRect(), cy=card.bottom+52, cx=W/2;
+  g2.save(); g2.font="12px system-ui"; g2.textAlign="center"; g2.fillStyle="rgba(244,236,255,.75)";
+  if(S.free){ g2.fillText("free time — no generator found, so no meter: "+S.orderWhy, cx, cy); g2.restore(); return; }
+  const B= timer&&ev.B ? ev.B : (S.period||4), bi= timer&&ev.bi!==undefined ? ev.bi : 0, q=S.period||B, p=S.meterP||1;
+  // dial
+  const dx=cx-170, R=30; g2.strokeStyle="rgba(244,236,255,.35)"; g2.lineWidth=1; g2.beginPath(); g2.arc(dx,cy,R,0,Math.PI*2); g2.stroke();
+  const ang=j=>-Math.PI/2+2*Math.PI*((j*p)%q)/q;
+  for(let j=0;j<q;j++){ const a=-Math.PI/2+2*Math.PI*j/q; g2.fillStyle="rgba(244,236,255,.5)"; g2.beginPath(); g2.arc(dx+R*Math.cos(a),cy+R*Math.sin(a),2,0,Math.PI*2); g2.fill(); }
+  g2.strokeStyle="rgba(255,95,210,.75)"; g2.lineWidth=1.8; g2.beginPath();
+  for(let j=0;j<=Math.min(bi+1,q);j++){ const a=ang(j), x=dx+R*Math.cos(a), y=cy+R*Math.sin(a); j?g2.lineTo(x,y):g2.moveTo(x,y); } g2.stroke();
+  const ah=ang(bi+ (timer?0:0)); g2.strokeStyle="#fff"; g2.lineWidth=2.5; g2.beginPath(); g2.moveTo(dx,cy); g2.lineTo(dx+R*Math.cos(ah),cy+R*Math.sin(ah)); g2.stroke();
+  // beat dots, grouped
+  const gs=groups(B); let x=cx-120, j=0;
+  gs.forEach(g=>{ for(let k=0;k<g;k++,j++){ const on=j===bi&&timer, one=j===0, r= one?9:6;
+      g2.fillStyle= on ? (one?"#ff5fd2":"#5fe3ff") : "rgba(244,236,255,.22)"; g2.beginPath(); g2.arc(x,cy-6,r,0,Math.PI*2); g2.fill();
+      if(one){ g2.fillStyle=on?"#14082b":"rgba(244,236,255,.6)"; g2.font="bold 10px system-ui"; g2.fillText("1",x,cy-2.5); }
+      x+=24; } x+=14; });
+  g2.fillStyle="rgba(244,236,255,.8)"; g2.font="12px system-ui"; g2.textAlign="left";
+  const sig = S.period ? `${B}/4 = ${gs.join("+")}` : `additive bar of ${B} = ${gs.join("+")}`;
+  g2.fillText(`${sig} · bar ${Math.max(1,(ev.bar??0)+1)}, ${S.period?`bass root moves ${p} of ${q} scale steps each bar`:""}`, cx-128, cy+22);
+  g2.fillStyle="rgba(244,236,255,.6)"; g2.fillText(S.meterWhy, cx-128, cy+38);
+  g2.restore();
 }
 // Laban staff (simplified symbols): read bottom to top; the top line is now and the past scrolls down
 const LCOLS=["lArm","torso","support","head","rArm"], LCOLNAME={lArm:"L arm",torso:"torso",support:"steps",head:"head",rArm:"R arm"};
@@ -845,7 +876,7 @@ function frame(){
   const pulse= ev.kick ? Math.max(0,1-prog)*(ev.down?1.4:1) : 0;
   const n= curNote && timer ? curNote.n : 0;
   if(P.bg) drawBackground(S,(ev.beat+Math.min(1,prog))/(S.period||6),Math.min(1,pulse),n);
-  drawStrip(S,n);
+  drawStrip(S,n); drawMeter(S,ev);
   if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog)); if(P.laban) drawLaban(S);
     if(!idle && ev.beat!==lastStep){ lastStep=ev.beat; const cnt=ev.down?22:ev.kick?12:4;
       for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
