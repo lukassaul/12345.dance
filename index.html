@@ -210,10 +210,35 @@ function findMeter(S, per){
     if(cx){ const P=Math.round(2*Math.PI/Math.abs(Math.atan2(cx[1],cx[0]))); if(P>=3 && P<=12) return {q:P, why:`complex root oscillates every ≈${P} terms`}; }
   }
   const x=S.terms.slice(0,Math.min(S.terms.length,200)).map(v=>Number(((v%12n)+12n)%12n));
+  // (additive meter below if this finds nothing)
   if(x.length>=24){ const mu=x.reduce((a,b)=>a+b,0)/x.length, va=x.reduce((a,b)=>a+(b-mu)**2,0)||1; let best=0,bl=0;
     for(let L=3;L<=12;L++){ let c=0; for(let i=0;i+L<x.length;i++) c+=(x[i]-mu)*(x[i+L]-mu); c/=va*(x.length-L)/x.length; if(c>best){ best=c; bl=L; } }
     if(best>0.35) return {q:bl, why:`a(n) mod 12 correlates with itself at lag ${bl} (r = ${best.toFixed(2)})`}; }
-  return {q:4, why:"no structure found: common time"};
+  return additiveMeter(S);
+}
+// Additive meter: no fixed period, so the 1 falls where the sequence marks a boundary.
+function additiveMeter(S){
+  const t=S.terms, N=t.length, mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  const tryMarks=(mk,why)=>{ const idx=[]; for(let n=1;n<N;n++) if(mk[n]) idx.push(n); if(idx.length<3) return null;
+    const avg=(idx[idx.length-1]-idx[0])/(idx.length-1); if(avg<3 || avg>12) return null; return {idx,why:`${why}, bars average ${avg.toFixed(1)} beats`}; };
+  // 1) jumps: log-growth step clearly above its running average
+  const v=t.map((x,n)=> n? Math.log(Math.abs(Number(x))+1)-Math.log(Math.abs(Number(t[n-1]))+1) : 0);
+  const jm=v.map((x,n)=>{ if(n<3) return false; const w=v.slice(Math.max(1,n-8),n); return x>0 && x>1.25*mean(w); });
+  let r=tryMarks(jm,"additive meter: the 1 falls after each jump above the running average");
+  // 2) the rarer residue class mod a small prime
+  if(!r) for(const p of [2,3,5,7,11]){ const z=t.map(x=>((x%BigInt(p))+BigInt(p))%BigInt(p)===0n), dz=mean(z.map(Number));
+    const rare= dz<=0.5 ? z : z.map(b=>!b); r=tryMarks(rare,`additive meter: the 1 falls where a(n) ${dz<=0.5?"≡":"≢"} 0 mod ${p}`); if(r) break; }
+  if(!r){ const z=t.map(x=>((x%2n)+2n)%2n===0n), dz=mean(z.map(Number)), rare=dz<=0.5?z:z.map(b=>!b);
+    const idx=[]; for(let n=1;n<N;n++) if(rare[n]) idx.push(n);
+    r={idx:idx.length?idx:[0], why:`additive meter: the 1 falls where a(n) is ${dz<=0.5?"even":"odd"} (bars kept to 2–12 beats)`}; }
+  S.barMarks=r.idx;
+  return {q:0, why:r.why};
+}
+function barLength(S,beat){
+  if(S.period) return S.period;
+  const T=Math.max(1,P.terms), n=beat%T, M=S.barMarks.filter(m=>m<T); if(!M.length) return 4;
+  let next=M.find(m=>m>n); const len= next!==undefined ? next-n : (T-n)+M[0];
+  return Math.max(2,Math.min(12,len));
 }
 function profile(id, name, terms, offset, extra={}){
   const S={ id, name, terms, offset:offset||0, ...extra };
@@ -391,14 +416,14 @@ function organStart(t,midi){
 function nearestMidi(pc,center){ let best=null; for(let k=-6;k<=3;k++){ const m=degMidi(pc+SCALES[P.mod].length*k,69); if(best===null || Math.abs(m-center)<Math.abs(best-center)) best=m; } return best; }
 function organBeat(t,S,pos,T){
   if(!P.organ || P.raw){ if(organ.some(v=>v.on)) organAllOff(); return; }
-  const L=SCALES[P.mod].length, tau=P.orgM*4*S.period, w={};
+  const L=SCALES[P.mod].length, tau=P.orgM*4*(S.period||6), w={};
   orgHist=orgHist.filter(h=>T-h.T<tau*4);
   orgHist.forEach(h=>{ const pc=((h.deg%L)+L)%L; w[pc]=(w[pc]||0)+h.d*Math.exp(-(T-h.T)/tau); });
   const target=Object.keys(w).map(Number).sort((a,b)=>w[b]-w[a]).slice(0,3); orgChord=target;
   if(!target.length) return;
   const groupStart=metric(S,pos)>=0.8, beatTicks=4;
   organ.forEach((v,i)=>{
-    const k=Math.exp(-beatTicks/(v.tauBars*4*S.period)); v.avg=v.avg*k+(v.on?1:0)*(1-k);
+    const k=Math.exp(-beatTicks/(v.tauBars*4*(S.period||6))); v.avg=v.avg*k+(v.on?1:0)*(1-k);
     const active=i<P.orgV;
     const taken=organ.filter((o,j)=>j!==i && o.on).map(o=>((degOf(o.midi)%L)+L)%L);
     const pick=()=>{ const free=target.filter(pc=>!taken.includes(pc)), pool=(i===0?[target[0]]:(free.length?free:target));
@@ -423,11 +448,12 @@ organReset();
 // sequence's mean leap; while the growth ratio is still settling toward the growth constant, a quarter.
 // No note crosses a beat-group boundary, so every downbeat and group start is freshly articulated.
 let T=0, melTick=0, mIdx=0, beatCount=0, eighthCount=0, lastDiss=0;
+let barStart=0, barBeats=4;
 function groups(B){ if(B<=3) return [B]; const g=[]; let r=B; while(r>3){ g.push(2); r-=2; } g.push(r); return g; }
-function metric(S,pos){ if(pos===0) return 1; let acc=0; for(const g of groups(S.period)){ if(pos===acc*4) return 0.7; acc+=g; }
+function metric(S,pos){ if(pos===0) return 1; let acc=0; for(const g of groups(barBeats)){ if(pos===acc*4) return 0.7; acc+=g; }
   return pos%4===0?0.45 : pos%2===0?0.3 : 0.22; }
-function beatInGroup(S,pos){ const b=Math.floor(pos/4); let acc=0; for(const g of groups(S.period)){ if(b<acc+g) return b-acc; acc+=g; } return 0; }
-function roomLeft(S,pos){ let acc=0; for(const g of groups(S.period)){ acc+=g*4; if(pos<acc) return acc-pos; } return 4*S.period-pos; }
+function beatInGroup(S,pos){ const b=Math.floor(pos/4); let acc=0; for(const g of groups(barBeats)){ if(b<acc+g) return b-acc; acc+=g; } return 0; }
+function roomLeft(S,pos){ let acc=0; for(const g of groups(barBeats)){ acc+=g*4; if(pos<acc) return acc-pos; } return 4*barBeats-pos; }
 const pDeg=(S,n)=>modB(S.terms[((n%P.terms)+P.terms)%P.terms],P.mod);
 function meanLeap(S){ const key=S.id+"|"+P.mod+"|"+P.terms; if(S._mk===key) return S._mu;
   let sum=0,c=0; for(let n=4;n<Math.min(P.terms,240);n++){ sum+=Math.abs(pDeg(S,n)-pDeg(S,n-1)); c++; } S._mk=key; S._mu=(sum/c)||1; return S._mu; }
@@ -438,9 +464,11 @@ function chooseDur(S,n){
   const leap=Math.abs(pDeg(S,n)-pDeg(S,n-1)), mu=meanLeap(S);
   return leap>1.4*mu ? 4 : leap<0.6*mu ? 1 : 2; }
 function scheduleTick(t){
-  const S=SEQS[P.seq], B=S.period, TPB=4*B, pos=T%TPB, td=tickDur();
+  const S=SEQS[P.seq], td=tickDur();
+  if(T===0 || T-barStart>=4*barBeats){ barStart=T; barBeats=barLength(S,beatCount); }
+  const B=barBeats, pos=T-barStart;
   if(pos%4===0){ // beat: ground bass, dancer step
-    const beat=beatCount++, bi=beat%B, w=metric(S,pos), bit=modB(S.terms[beat%P.terms],2);
+    const beat=beatCount++, bi=Math.floor(pos/4), w=metric(S,pos), bit=modB(S.terms[beat%P.terms],2);
     if(S.residueDance){ const prev=walk&&walk.seq===P.seq?walk.cur:1, nxt=modB(S.terms[beat%P.terms],3);
       walk={seq:P.seq,L:B,cur:nxt,path:[],rank:0,count:0,from:prev,to:nxt,residue:true}; walk.path[bi]=prev; walk.path[bi+1]=nxt; }
     else if(bi===0 || !walk || walk.seq!==P.seq || walk.L!==B || walk.residue){ const last=S.adj.length-1, ph=Math.floor(beat/B), [s0,t0]= ph%2===0?[0,last]:[last,0];
@@ -485,7 +513,7 @@ $("play").onclick=()=>{
   if(!ctx){ initAudio(); preload(P.instr); }
   if(timer){ clearInterval(timer); timer=null; organAllOff(); $("play").textContent="▶ Play"; return; }
   organReset(); if(P.orgS==="pipe") preloadOrgan();
-  ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
+  ctx.resume(); nextTime=ctx.currentTime+0.08; T=0; barStart=0; barBeats=4; melTick=0; mIdx=0; beatCount=0; eighthCount=0; queue=[]; walk=null; curBeat=curNote=null;
   timer=setInterval(tick,25); $("play").textContent="■ Stop";
 };
 
@@ -584,9 +612,9 @@ function updateMath(S,ev){
    `<div class="row">n = ${ev.n+S.offset} · a(n) = ${aStr.length>24?aStr.slice(0,10)+"…("+aStr.length+" digits)":aStr} · a(n)/a(n−1) = ${isNaN(ratio)?"—":f(ratio)}</div>`+
    (e!==null?`<div class="row">Binet remainder e(n) = ${e.toExponential(2)} → ${S.pisot?"inner voices resolve":"inner voices never resolve"}</div>`:"")+
    `<div class="row">Canon: voices play a(n−${P.unit}), a(n−${2*P.unit}), …${S.c?" weighted "+S.c.map(x=>+x.toFixed(3)).join(", ")+" (negative = inverted)":" (plain canon)"}</div>`+
-   `<div class="row">Meter: ${S.period}/4 — ${S.meterWhy}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
+   `<div class="row">Meter: ${S.period?S.period+"/4":"additive, this bar "+barBeats+"/4"} — ${S.meterWhy}${S.ground?`, bass follows a(n) mod 2 (period ${S.ground})`:""}, grouped ${groups(S.period).join("+")} · this note: ${({1:"16th",2:"8th",4:"quarter"})[ev.d]||ev.d+"/16"}</div>`+
    `<div class="row">Organ: ${P.organ? (organ.filter(v=>v.on).map(v=>noteName(v.midi)).join(" ")||"resting")+" · chord tones "+orgChord.map(pc=>noteName(degMidi(pc,57)).replace(/\d+$/,"")).join(" ") : "off"}</div>`+
-   `<div class="row">Dancer: ${S.residueDance?"steps to the spot a(n) mod 3 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${S.period} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
+   `<div class="row">Dancer: ${S.residueDance?"steps to the spot a(n) mod 3 on each beat":`routine #${ev.rank} of ${ev.count} — walks of length ${barBeats} (one bar) from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}`}</div>`;
 }
 let curBeat=null, curNote=null, lastNote=-1;
 function frame(){
@@ -600,7 +628,7 @@ function frame(){
   const prog= idle ? 0.5+0.5*Math.sin(performance.now()/600) : Math.min(1.2,(now-ev.t)/beatLen);
   const pulse= ev.kick ? Math.max(0,1-prog)*(ev.down?1.4:1) : 0;
   const n= curNote && timer ? curNote.n : 0;
-  if(P.bg) drawBackground(S,(ev.beat+Math.min(1,prog))/S.period,Math.min(1,pulse),n);
+  if(P.bg) drawBackground(S,(ev.beat+Math.min(1,prog))/(S.period||6),Math.min(1,pulse),n);
   drawStrip(S,n);
   if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog));
     if(!idle && ev.beat!==lastStep){ lastStep=ev.beat; const cnt=ev.down?22:ev.kick?12:4;
