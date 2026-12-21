@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>12345.dance — Oh He Is!</title>
+<style>
+  :root { --bg:#120a24; --panel:rgba(20,12,40,.82); --ink:#f4ecff; --dim:#b9a8d8; --accent:#ff5fd2; --accent2:#5fe3ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink); font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow:hidden; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  header { position:fixed; top:14px; left:18px; pointer-events:none; }
+  header h1 { margin:0; font-size:26px; letter-spacing:.5px; }
+  header h1 span { color:var(--accent); }
+  header p { margin:2px 0 0; color:var(--dim); font-style:italic; }
+  #play { position:fixed; left:18px; bottom:64px; padding:12px 22px; font-size:17px; font-weight:700; border:0; border-radius:999px;
+          background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#14082b; cursor:pointer; box-shadow:0 0 24px rgba(255,95,210,.5); }
+  #panel { position:fixed; top:12px; right:12px; width:260px; max-height:calc(100% - 90px); overflow:auto; background:var(--panel);
+           border:1px solid rgba(255,255,255,.12); border-radius:14px; padding:12px 14px; backdrop-filter:blur(6px); }
+  #panel h2 { margin:0 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:1.5px; color:var(--dim); display:flex; justify-content:space-between; cursor:pointer; }
+  #panel.closed .body { display:none; }
+  label { display:block; margin:7px 0 2px; color:var(--dim); font-size:12px; }
+  label b { color:var(--ink); font-weight:600; float:right; }
+  select,input[type=range] { width:100%; }
+  select { background:#24163f; color:var(--ink); border:1px solid #3d2a63; border-radius:6px; padding:4px; }
+  .chk { display:flex; align-items:center; gap:6px; margin:5px 0; color:var(--ink); font-size:13px; }
+  .chk input { margin:0; }
+  .sep { border-top:1px solid rgba(255,255,255,.1); margin:10px 0 6px; }
+  #math { position:fixed; left:18px; top:84px; width:min(430px,calc(100% - 300px)); background:var(--panel); border:1px solid rgba(255,255,255,.12);
+          border-radius:14px; padding:10px 14px; font-size:13px; display:none; }
+  #math a { color:var(--accent2); }
+  #math .row { margin:3px 0; }
+  #math .ok { color:#7dffa8; } #math .no { color:#ff8a8a; }
+  footer { position:fixed; left:0; right:0; bottom:0; padding:6px 18px; font-size:11px; color:var(--dim); pointer-events:none; text-align:right; }
+  footer a { color:var(--dim); pointer-events:auto; }
+  @media (max-width:700px) { #panel { width:210px; } #math { width:calc(100% - 36px); top:auto; bottom:120px; } header h1 { font-size:20px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header>
+  <h1>12345<span>.dance</span></h1>
+  <p>Oh He Is! — integer sequences, danced</p>
+</header>
+
+<div id="math"></div>
+<button id="play">▶ Play</button>
+
+<div id="panel">
+  <h2 id="panelToggle">Knobs <span>▾</span></h2>
+  <div class="body">
+    <label>Sequence</label>
+    <select id="seq">
+      <option value="A006054">A006054 · σ (heptagon, Pisot)</option>
+      <option value="A006053">A006053 · ρ (heptagon, not Pisot)</option>
+      <option value="A000045">A000045 · φ (Fibonacci)</option>
+    </select>
+    <label>Tempo <b id="bpmV"></b></label><input id="bpm" type="range" min="60" max="160" value="96">
+    <label>Scale (melody = a(n) mod m)</label>
+    <select id="mod">
+      <option value="7">mod 7 · diatonic minor</option>
+      <option value="12">mod 12 · chromatic</option>
+      <option value="5">mod 5 · pentatonic</option>
+    </select>
+    <div class="sep"></div>
+    <label>Canon voices <b id="voicesV"></b></label><input id="voices" type="range" min="1" max="4" value="4">
+    <label>Voice delay unit (steps) <b id="unitV"></b></label><input id="unit" type="range" min="1" max="8" value="1">
+    <label>Voice interval</label>
+    <select id="interval">
+      <option value="fifth">fifth</option>
+      <option value="octave">octave</option>
+      <option value="unison">unison</option>
+    </select>
+    <div class="chk"><input type="checkbox" id="inner" checked><span>Binet inner voices</span></div>
+    <div class="chk"><input type="checkbox" id="ground" checked><span>Ground bass (a(n) mod 2)</span></div>
+    <div class="chk"><input type="checkbox" id="groove" checked><span>Substitution groove</span></div>
+    <div class="chk"><input type="checkbox" id="accents" checked><span>Accents (a(n) mod 3)</span></div>
+    <div class="sep"></div>
+    <label>Routine length <b id="routineV"></b></label><input id="routine" type="range" min="3" max="10" value="7">
+    <label>Terms before the loop <b id="termsV"></b></label><input id="terms" type="range" min="16" max="256" step="8" value="64">
+    <div class="chk"><input type="checkbox" id="dancer" checked><span>Dancer</span></div>
+    <div class="chk"><input type="checkbox" id="bgOn" checked><span>Background</span></div>
+    <div class="chk"><input type="checkbox" id="showMath"><span>Show the math</span></div>
+    <div class="sep"></div>
+    <div class="chk"><input type="checkbox" id="raw"><span>Raw mode (plain value → note)</span></div>
+  </div>
+</div>
+
+<footer>Unofficial fan project · sequences from the <a href="https://oeis.org" target="_blank" rel="noopener">OEIS®</a> · each page links to its entry</footer>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- sequences
+const SEQS = {
+  A006054: { id:"A006054", sym:"σ", c:[2,1,-1], init:[0n,0n,1n], adj:[[1,1,0],[1,1,1],[0,1,0]],
+             sub:{a:"ab", b:"abc", c:"b"}, fold:7, spots:["L","C","R"], note:"long heptagon diagonal" },
+  A006053: { id:"A006053", sym:"ρ", c:[1,2,-1], init:[0n,0n,1n], adj:[[1,1,0],[1,0,1],[0,1,0]],
+             sub:{a:"ab", b:"ac", c:"b"}, fold:7, spots:["L","C","R"], note:"short heptagon diagonal" },
+  A000045: { id:"A000045", sym:"φ", c:[1,1], init:[0n,1n], adj:[[1,1],[1,0]],
+             sub:{a:"ab", b:"a"}, fold:5, spots:["L","R"], note:"pentagon diagonal (golden ratio)" },
+};
+const NMAX = 600;
+
+// complex helpers for Binet
+const C = {
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1]], sub:(a,b)=>[a[0]-b[0],a[1]-b[1]],
+  mul:(a,b)=>[a[0]*b[0]-a[1]*b[1], a[0]*b[1]+a[1]*b[0]],
+  div:(a,b)=>{const d=b[0]*b[0]+b[1]*b[1]; return [(a[0]*b[0]+a[1]*b[1])/d,(a[1]*b[0]-a[0]*b[1])/d];},
+  abs:a=>Math.hypot(a[0],a[1]),
+  pow:(a,n)=>{const r=Math.pow(Math.hypot(a[0],a[1]),n), t=Math.atan2(a[1],a[0])*n; return [r*Math.cos(t), r*Math.sin(t)];},
+};
+function charRoots(c) { // roots of x^k - c1 x^(k-1) - ... - ck (Durand-Kerner)
+  const k=c.length, p=[1,...c.map(x=>-x)];
+  const ev=z=>{let v=[0,0]; for(const co of p) v=C.add(C.mul(v,z),[co,0]); return v;};
+  let z=[...Array(k)].map((_,j)=>C.pow([0.4,0.9],j+1));
+  for(let it=0; it<300; it++) z=z.map((zj,j)=>{let d=[1,0]; z.forEach((zi,i)=>{if(i!==j) d=C.mul(d,C.sub(zj,zi));}); return C.sub(zj,C.div(ev(zj),d));});
+  return z.map(r=>Math.abs(r[1])<1e-9?[r[0],0]:r);
+}
+function solveComplex(A,b) { // Gaussian elimination
+  const n=b.length, M=A.map((r,i)=>[...r,b[i]]);
+  for(let col=0; col<n; col++){
+    let piv=col; for(let r=col+1;r<n;r++) if(C.abs(M[r][col])>C.abs(M[piv][col])) piv=r;
+    [M[col],M[piv]]=[M[piv],M[col]];
+    for(let r=0;r<n;r++){ if(r===col) continue; const f=C.div(M[r][col],M[col][col]);
+      for(let j=col;j<=n;j++) M[r][j]=C.sub(M[r][j],C.mul(f,M[col][j])); }
+  }
+  return M.map((r,i)=>C.div(r[n],r[i]));
+}
+function buildModel(S) {
+  const t=[...S.init];
+  while(t.length<NMAX){ let v=0n; S.c.forEach((ci,i)=>{ v+=BigInt(ci)*t[t.length-1-i]; }); t.push(v); }
+  S.terms=t;
+  const roots=charRoots(S.c), k=S.c.length;
+  const V=[...Array(k)].map((_,r)=>roots.map(a=>C.pow(a,r)));
+  const coef=solveComplex(V, S.init.slice(0,k).map(x=>[Number(x),0]));
+  let dom=0; roots.forEach((r,i)=>{ if(C.abs(r)>C.abs(roots[dom])) dom=i; });
+  S.roots=roots; S.coef=coef; S.dom=dom; S.lam=roots[dom][0];
+  S.others=roots.filter((_,i)=>i!==dom).map(C.abs);
+  S.pisot=S.lam>1 && S.others.every(m=>m<1);
+  S.err=n=>{ let e=[0,0]; roots.forEach((a,j)=>{ if(j!==dom) e=C.add(e,C.mul(coef[j],C.pow(a,n))); }); return e[0]; };
+  let w="a"; while(w.length<4096) w=[...w].map(ch=>S.sub[ch]).join(""); S.word=w;
+  const r2=t.slice(0,200).map(x=>Number(x%2n)); S.period=1;
+  for(let p=1;p<=64;p++){ if(r2.slice(0,150).every((v,i)=>v===r2[i+p])){ S.period=p; break; } }
+}
+Object.values(SEQS).forEach(buildModel);
+
+// ---------------------------------------------------------------- knobs
+const $=id=>document.getElementById(id);
+const P={};
+function readKnobs(){
+  P.seq=$("seq").value; P.bpm=+$("bpm").value; P.mod=+$("mod").value;
+  P.voices=+$("voices").value; P.unit=+$("unit").value; P.interval=$("interval").value;
+  P.inner=$("inner").checked; P.ground=$("ground").checked; P.groove=$("groove").checked; P.accents=$("accents").checked;
+  P.routine=+$("routine").value; P.terms=+$("terms").value; P.dancer=$("dancer").checked; P.bg=$("bgOn").checked;
+  P.math=$("showMath").checked; P.raw=$("raw").checked;
+  const S=SEQS[P.seq]; const maxV=S.c.length+1; $("voices").max=maxV; if(P.voices>maxV){ P.voices=maxV; $("voices").value=maxV; }
+  $("bpmV").textContent=P.bpm; $("voicesV").textContent=P.voices; $("unitV").textContent=P.unit;
+  $("routineV").textContent=P.routine; $("termsV").textContent=P.terms;
+  $("math").style.display=P.math?"block":"none";
+}
+document.querySelectorAll("#panel input,#panel select").forEach(el=>el.addEventListener("input",()=>{ const old=P.seq; readKnobs(); if(old!==P.seq) walk=null; }));
+$("panelToggle").onclick=()=>$("panel").classList.toggle("closed");
+if(innerWidth<700) $("panel").classList.add("closed");
+readKnobs();
+
+// ---------------------------------------------------------------- audio
+let ctx=null, master, revSend, noiseBuf, timer=null, nextTime=0, step=0, queue=[];
+const stepDur=()=>60/P.bpm/2; // eighth notes
+const SCALES={12:[0,1,2,3,4,5,6,7,8,9,10,11], 7:[0,2,3,5,7,8,10], 5:[0,3,5,7,10]};
+const INTERVALS={fifth:[0,-5,-12,-17], octave:[0,-12,-24,12], unison:[0,0,0,0]};
+const modB=(a,m)=>Number(((a%BigInt(m))+BigInt(m))%BigInt(m));
+function degMidi(d,base){ const sc=SCALES[P.mod], L=sc.length; return base+12*Math.floor(d/L)+sc[((d%L)+L)%L]; }
+
+function initAudio(){
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+  master=ctx.createGain(); master.gain.value=0.8; master.connect(comp);
+  const conv=ctx.createConvolver(), len=ctx.sampleRate*2.2, ir=ctx.createBuffer(2,len,ctx.sampleRate);
+  for(let ch=0;ch<2;ch++){ const d=ir.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
+  conv.buffer=ir; revSend=ctx.createGain(); revSend.gain.value=0.22; revSend.connect(conv); conv.connect(master);
+  noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate); const nd=noiseBuf.getChannelData(0); for(let i=0;i<nd.length;i++) nd[i]=Math.random()*2-1;
+}
+function env(g,t,peak,dur){ g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(peak,0.0002),t+0.006); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); }
+function note(t,midi,dur,gain,kind){
+  const o=ctx.createOscillator(), g=ctx.createGain(); o.frequency.value=440*Math.pow(2,(midi-69)/12);
+  o.type= kind==="lead"?"sawtooth": kind==="inner"?"sine": "triangle";
+  let out=o;
+  if(o.type==="sawtooth"){ const lp=ctx.createBiquadFilter(); lp.type="lowpass"; lp.frequency.setValueAtTime(3400,t); lp.frequency.exponentialRampToValueAtTime(700,t+dur); o.connect(lp); out=lp; }
+  out.connect(g); env(g,t,gain,dur); g.connect(master); g.connect(revSend); o.start(t); o.stop(t+dur+0.05);
+}
+function noiseHit(t,dur,gain,type,freq,q){ const s=ctx.createBufferSource(); s.buffer=noiseBuf; const f=ctx.createBiquadFilter(); f.type=type; f.frequency.value=freq; if(q) f.Q.value=q;
+  const g=ctx.createGain(); s.connect(f); f.connect(g); env(g,t,gain,dur); g.connect(master); s.start(t); s.stop(t+dur+0.05); }
+function kick(t,v){ const o=ctx.createOscillator(), g=ctx.createGain(); o.type="sine"; o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(42,t+0.13);
+  o.connect(g); env(g,t,v,0.34); g.connect(master); o.start(t); o.stop(t+0.4); }
+function bass(t,midi,dur,v){ const o=ctx.createOscillator(), lp=ctx.createBiquadFilter(), g=ctx.createGain(); o.type="sawtooth"; o.frequency.value=440*Math.pow(2,(midi-69)/12);
+  lp.type="lowpass"; lp.frequency.value=420; o.connect(lp); lp.connect(g); env(g,t,v,dur); g.connect(master); o.start(t); o.stop(t+dur+0.05); }
+
+// ---------------------------------------------------------------- dancer walks
+let walk=null;
+function walkCounts(A,target,L){ const n=A.length; const W=[A.map((_,v)=>v===target?1:0)];
+  for(let k=1;k<=L;k++){ W[k]=Array(n).fill(0); for(let u=0;u<n;u++) for(let v=0;v<n;v++) if(A[u][v]) W[k][u]+=W[k-1][v]; } return W; }
+function sampleWalk(A,s,t,L){ const W=walkCounts(A,t,L); let u=s, path=[s], rank=0;
+  for(let k=L;k>0;k--){ let r=Math.random()*W[k][u], pick=-1;
+    for(let v=0;v<A.length;v++){ if(!A[u][v]) continue; const w=W[k-1][v]; if(pick<0 && r<w){ pick=v; } else if(pick<0){ r-=w; rank+=w; } }
+    if(pick<0){ pick=path[path.length-1]; } path.push(pick); u=pick; }
+  return {path, rank:rank+1, count:W[L][s]}; }
+
+// ---------------------------------------------------------------- scheduler
+function scheduleStep(s,t){
+  const S=SEQS[P.seq], d=stepDur(), n=s%P.terms, a=S.terms[n];
+  const r3=modB(a,3), acc=P.accents?[0.55,0.8,1][r3]:0.8;
+  const ev={t,s,n,a,acc,kick:false,letter:null,diss:0,from:0,to:0,rank:0,count:0,phrase:0};
+  // dancer routine: a uniformly random walk, one of the a(L)-style counts
+  const L=P.routine, pos=s%L, ph=Math.floor(s/L), last=S.adj.length-1;
+  if(pos===0 || !walk || walk.L!==L || walk.seq!==P.seq){ const [s0,t0]= ph%2===0?[0,last]:[last,0]; walk=sampleWalk(S.adj,s0,t0,L); walk.L=L; walk.seq=P.seq; walk.from=s0; walk.to=t0; }
+  ev.from=walk.path[pos]; ev.to=walk.path[pos+1]; ev.rank=walk.rank; ev.count=walk.count; ev.wFrom=walk.from; ev.wTo=walk.to; ev.phrase=ph;
+
+  if(P.raw){ note(t,60+modB(a,12),d*0.9,0.32,"lead"); if(modB(a,2)===1) ev.kick=true; queue.push(ev); return; }
+
+  const deg=modB(a,P.mod);
+  note(t,degMidi(deg,69),d*1.7,0.26*acc,"lead");
+  const maxC=Math.max(...S.c.map(Math.abs));
+  for(let i=1;i<P.voices;i++){ const ci=S.c[i-1], k=s-i*P.unit; if(ci===undefined || k<0) continue;
+    let dv=modB(S.terms[k%P.terms],P.mod); if(ci<0) dv=-dv;
+    note(t,degMidi(dv,69)+INTERVALS[P.interval][i],d*1.7,0.2*Math.abs(ci)/maxC*acc,"voice"); }
+  const e=S.err(n); ev.diss=Math.min(1,Math.abs(e));
+  if(P.inner && ev.diss>0.03) note(t,degMidi(deg,69)+1,d*1.5,0.11*ev.diss,"inner");
+  if(P.ground && modB(a,2)===1){ kick(t,0.85*acc); bass(t,45,d*0.95,0.3); ev.kick=true; }
+  if(P.groove){ const ch=S.word[s%S.word.length]; ev.letter=ch;
+    if(ch==="a") noiseHit(t,0.035,0.16*acc,"highpass",7500);
+    else if(ch==="b") noiseHit(t,0.12,0.12*acc,"bandpass",1800,0.8);
+    else noiseHit(t,0.22,0.2*acc,"highpass",6000); }
+  queue.push(ev);
+}
+function tick(){ while(nextTime<ctx.currentTime+0.12){ scheduleStep(step,nextTime); nextTime+=stepDur(); step++; } }
+$("play").onclick=()=>{
+  if(!ctx) initAudio();
+  if(timer){ clearInterval(timer); timer=null; $("play").textContent="▶ Play"; return; }
+  ctx.resume(); nextTime=ctx.currentTime+0.08; step=0; queue=[]; walk=null;
+  timer=setInterval(tick,25); $("play").textContent="■ Stop";
+};
+
+// ---------------------------------------------------------------- visuals
+const cv=$("c"), g2=cv.getContext("2d"); let W=0,H=0,DPR=1;
+function resize(){ DPR=Math.min(2,devicePixelRatio||1); W=innerWidth; H=innerHeight; cv.width=W*DPR; cv.height=H*DPR; g2.setTransform(DPR,0,0,DPR,0,0); }
+addEventListener("resize",resize); resize();
+const sparks=[]; let lastStep=-1, cur=null;
+const hue=r=>(r*30+300)%360;
+
+function spotX(i,n){ return W*(0.5+(i-(n-1)/2)*Math.min(0.24,320/W)); }
+function drawBackground(S,phase,pulse,n){
+  const cx=W/2, cy=H*0.42, k=S.fold, lam=Math.abs(S.lam), base=Math.min(W,H)*0.06;
+  const frac=phase-Math.floor(phase);
+  for(let i=-3;i<14;i++){
+    const r=base*Math.pow(lam,i-frac); if(r<4 || r>Math.hypot(W,H)) continue;
+    const idx=(n+i*3+P.terms*10)%P.terms, res=modB(S.terms[idx],12);
+    g2.strokeStyle=`hsla(${hue(res)},85%,62%,${0.16+0.22*pulse})`; g2.lineWidth=1+2.2*pulse;
+    const step=Math.floor(k/2)>1?2:2; // star polygon {k/2}
+    g2.beginPath();
+    for(let j=0;j<=k;j++){ const ang=-Math.PI/2+(i%2?Math.PI/k:0)+(2*Math.PI*j*step)/k; const x=cx+r*Math.cos(ang), y=cy+r*Math.sin(ang); j?g2.lineTo(x,y):g2.moveTo(x,y); }
+    g2.stroke();
+    g2.strokeStyle=`hsla(${hue(res)},80%,70%,${0.08+0.1*pulse})`; g2.beginPath();
+    for(let j=0;j<=k;j++){ const ang=-Math.PI/2+(i%2?Math.PI/k:0)+(2*Math.PI*j)/k; const x=cx+r*1.0*Math.cos(ang), y=cy+r*Math.sin(ang); j?g2.lineTo(x,y):g2.moveTo(x,y); }
+    g2.stroke();
+  }
+}
+function drawStrip(S,n){
+  const cells=64, cw=W/cells, y=H-46, h=16;
+  for(let i=0;i<cells;i++){ const idx=((n-32+i)%P.terms+P.terms)%P.terms, r=modB(S.terms[idx],12);
+    g2.fillStyle=`hsla(${hue(r)},75%,${i===32?68:45}%,${i===32?1:0.75})`; g2.fillRect(i*cw+1,y,cw-2,h); }
+  g2.strokeStyle="#fff"; g2.lineWidth=2; g2.strokeRect(32*cw,y-2,cw,h+4);
+}
+function drawFloor(S,ev){
+  const n=S.adj.length, fy=H*0.78;
+  g2.lineWidth=3;
+  for(let u=0;u<n;u++) for(let v=u+1;v<n;v++) if(S.adj[u][v]){ g2.strokeStyle="rgba(95,227,255,.35)"; g2.beginPath(); g2.moveTo(spotX(u,n),fy); g2.lineTo(spotX(v,n),fy); g2.stroke(); }
+  for(let u=0;u<n;u++){
+    const x=spotX(u,n), on=ev && ev.to===u;
+    if(S.adj[u][u]){ g2.strokeStyle="rgba(255,95,210,.55)"; g2.beginPath(); g2.ellipse(x,fy+22,26,11,0,0,Math.PI*2); g2.stroke(); }
+    g2.fillStyle=on?"rgba(255,255,255,.9)":"rgba(255,255,255,.25)"; g2.beginPath(); g2.ellipse(x,fy,34,9,0,0,Math.PI*2); g2.fill();
+    g2.fillStyle="rgba(244,236,255,.75)"; g2.font="12px system-ui"; g2.textAlign="center"; g2.fillText(S.spots[u]+(S.adj[u][u]?" · hold":""),x,fy+48);
+  }
+}
+function limb(x,y,len,ang){ const x2=x+len*Math.sin(ang), y2=y+len*Math.cos(ang); g2.beginPath(); g2.moveTo(x,y); g2.lineTo(x2,y2); g2.stroke(); return [x2,y2]; }
+function drawDancer(S,ev,prog){
+  const n=S.adj.length, fy=H*0.78, sc=Math.min(1.25,H/700);
+  const tMove=Math.min(1,prog/0.6), e=tMove<.5?2*tMove*tMove:1-Math.pow(-2*tMove+2,2)/2;
+  const x=spotX(ev.from,n)+(spotX(ev.to,n)-spotX(ev.from,n))*e, hold=ev.from===ev.to;
+  const jit=()=> (ev.diss*0.35)*(Math.random()-0.5);
+  const bounce=Math.sin(Math.PI*Math.min(1,prog))*(ev.kick?14:7)*sc;
+  const leg=58*sc, torso=62*sc, arm=46*sc;
+  const hipY=fy-leg-4+(-bounce*0.4)+ (ev.kick?4*sc*(1-prog):0);
+  const dir=Math.sign(ev.to-ev.from)||1, swing=Math.sin(Math.PI*prog);
+  const spin=hold?Math.cos(2*Math.PI*prog):1;
+  g2.save(); g2.translate(x,0); g2.scale(hold?Math.max(0.25,Math.abs(spin)):1,1);
+  g2.lineCap="round"; g2.strokeStyle=`hsl(${hue(modB(ev.a,12))},90%,82%)`; g2.shadowColor=g2.strokeStyle; g2.shadowBlur=18; g2.lineWidth=8*sc;
+  const lean=hold?0:0.18*dir*swing;
+  const shY=hipY-torso*Math.cos(lean), shX=-torso*Math.sin(lean);
+  g2.beginPath(); g2.moveTo(0,hipY); g2.lineTo(shX,shY); g2.stroke();
+  if(hold){ limb(0,hipY,leg,-0.18+jit()); limb(0,hipY,leg,0.18+jit()); }
+  else { limb(0,hipY,leg,0.55*swing*dir+jit()); limb(0,hipY,leg,-0.35*swing*dir+jit()); }
+  if(hold){ const up=Math.PI-0.5-0.25*Math.sin(2*Math.PI*prog); limb(shX,shY,arm,up+jit()); limb(shX,shY,arm,-up+jit()); }
+  else { const pump=ev.kick?0.9:0.4; limb(shX,shY,arm,Math.PI*0.5*dir*swing+pump+jit()); limb(shX,shY,arm,-pump-0.6*swing*dir+jit()); }
+  g2.beginPath(); g2.arc(shX,shY-20*sc,15*sc,0,Math.PI*2); g2.fillStyle=g2.strokeStyle; g2.fill();
+  g2.restore();
+  return [x,shY];
+}
+function updateMath(S,ev){
+  const f=v=>v.toFixed(8), others=S.roots.filter((_,i)=>i!==S.dom).map(r=>r[1]?`${r[0].toFixed(3)}±${Math.abs(r[1]).toFixed(3)}i`:r[0].toFixed(3));
+  const rec=S.c.map((c,i)=>`${c<0?"− ":i?"+ ":""}${Math.abs(c)===1?"":Math.abs(c)}a(n−${i+1})`).join(" ");
+  const ratio=ev.n>0 && S.terms[ev.n]>0n ? Number(S.terms[ev.n+1])/Number(S.terms[ev.n]) : NaN;
+  const aStr=String(ev.a); const e=S.err(ev.n);
+  $("math").innerHTML=
+   `<div class="row"><b><a href="https://oeis.org/${S.id}" target="_blank" rel="noopener">${S.id}</a></b> · a(n) = ${rec}</div>`+
+   `<div class="row">Growth ${S.sym} = ${f(S.lam)} (${S.note}) · <span class="${S.pisot?"ok":"no"}">${S.pisot?"Pisot ✓":"not Pisot ✗"}</span>; other roots ${others.join(", ")}</div>`+
+   `<div class="row">n = ${ev.n} · a(n) = ${aStr.length>24?aStr.slice(0,10)+"…("+aStr.length+" digits)":aStr} · a(n+1)/a(n) = ${isNaN(ratio)?"—":f(ratio)}</div>`+
+   `<div class="row">Binet remainder e(n) = ${e.toExponential(2)} → ${S.pisot?"inner voices resolve":"inner voices never resolve"}</div>`+
+   `<div class="row">Canon: voices play a(n−${P.unit}), a(n−${2*P.unit}), … weighted ${S.c.join(", ")} (negative = inverted)</div>`+
+   `<div class="row">Ground loop: a(n) mod 2 has period ${S.period}</div>`+
+   `<div class="row">Dancer: routine #${ev.rank} of ${ev.count} — walks of length ${P.routine} from ${S.spots[ev.wFrom]} to ${S.spots[ev.wTo]}</div>`;
+}
+function frame(){
+  requestAnimationFrame(frame);
+  const S=SEQS[P.seq]; g2.clearRect(0,0,W,H);
+  const now=ctx?ctx.currentTime:0;
+  while(queue.length>1 && queue[1].t<=now) queue.shift();
+  if(queue.length && queue[0].t<=now) cur=queue[0];
+  const ev=cur && timer ? cur : {t:0,s:0,n:0,a:S.terms[0],acc:.8,kick:false,diss:0,from:0,to:0,rank:0,count:0,wFrom:0,wTo:0};
+  const prog=timer?Math.min(1.2,(now-ev.t)/stepDur()):0.5+0.5*Math.sin(performance.now()/600);
+  const pulse=ev.kick?Math.max(0,1-prog):0;
+  if(P.bg) drawBackground(S,(ev.s+Math.min(1,prog))/P.routine,pulse,ev.n);
+  drawStrip(S,ev.n);
+  if(P.dancer){ drawFloor(S,ev); const [dx,dy]=drawDancer(S,ev,Math.min(1,prog));
+    if(timer && ev.s!==lastStep){ const cnt=ev.kick?16:5; for(let i=0;i<cnt;i++) sparks.push({x:dx,y:dy,vx:(Math.random()-.5)*5,vy:-Math.random()*4-1,life:1,h:hue(modB(ev.a,12))+Math.random()*40}); } }
+  if(timer && ev.s!==lastStep){ lastStep=ev.s; if(P.math) updateMath(S,ev); }
+  for(let i=sparks.length-1;i>=0;i--){ const p=sparks[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.12; p.life-=0.02; if(p.life<=0){ sparks.splice(i,1); continue; }
+    g2.fillStyle=`hsla(${p.h},95%,75%,${p.life})`; g2.fillRect(p.x-2,p.y-2,4,4); }
+  if(!timer){ g2.fillStyle="rgba(244,236,255,.8)"; g2.font="15px system-ui"; g2.textAlign="center"; g2.fillText(`Today's canon: ${S.id} · ${S.sym} = ${S.lam.toFixed(10)}`,W/2,H*0.42); }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
