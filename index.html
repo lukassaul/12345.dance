@@ -259,11 +259,17 @@ function findMeter(S, per){
     const cx=S.roots.filter(r=>Math.abs(r[1])>1e-9).sort((a,b)=>C.abs(b)-C.abs(a))[0];
     if(cx){ const P=Math.round(2*Math.PI/Math.abs(Math.atan2(cx[1],cx[0]))); if(P>=3 && P<=12) return {q:P, why:`complex root oscillates every ≈${P} terms`}; }
   }
-  const x=S.terms.slice(0,Math.min(S.terms.length,200)).map(v=>Number(((v%12n)+12n)%12n));
-  // (additive meter below if this finds nothing)
-  if(x.length>=24){ const mu=x.reduce((a,b)=>a+b,0)/x.length, va=x.reduce((a,b)=>a+(b-mu)**2,0)||1; let best=0,bl=0;
-    for(let L=3;L<=12;L++){ let c=0; for(let i=0;i+L<x.length;i++) c+=(x[i]-mu)*(x[i+L]-mu); c/=va*(x.length-L)/x.length; if(c>best){ best=c; bl=L; } }
-    if(best>0.35) return {q:bl, why:`a(n) mod 12 correlates with itself at lag ${bl} (r = ${best.toFixed(2)})`}; }
+  // autocorrelation of the jumps (detrended), accepted only if it beats 200 shuffles of the same jumps (99%)
+  const tv=S.terms.slice(0,Math.min(S.terms.length,240)).map(Number);
+  const x=tv.slice(1).map((v,i)=>{ const d=v-tv[i]; return Math.sign(d)*Math.log1p(Math.abs(d)); });
+  if(x.length>=36 && new Set(x).size>2){
+    const ac=arr=>{ const mu=arr.reduce((a,b)=>a+b,0)/arr.length, va=arr.reduce((a,b)=>a+(b-mu)**2,0)||1; let best=0,bl=0;
+      for(let L=3;L<=12;L++){ let c=0; for(let i=0;i+L<arr.length;i++) c+=(arr[i]-mu)*(arr[i+L]-mu); c/=va; if(c>best){ best=c; bl=L; } } return [best,bl]; };
+    const [best,bl]=ac(x);
+    let seed=[...S.id].reduce((a,c)=>a*31+c.charCodeAt(0),7)>>>0; const rnd=()=>((seed=(seed*1664525+1013904223)>>>0)/4294967296);
+    let beat=0; for(let k=0;k<200;k++){ const y=x.slice(); for(let i=y.length-1;i>0;i--){ const j=Math.floor(rnd()*(i+1)); [y[i],y[j]]=[y[j],y[i]]; } if(ac(y)[0]>=best) beat++; }
+    if(beat<=2) return {q:bl, why:`the jumps echo every ${bl} terms (r = ${best.toFixed(2)}, beats ${200-beat} of 200 shuffles)`, stat:true};
+  }
   return additiveMeter(S);
 }
 // Additive meter: no fixed period, so the 1 falls where the sequence marks a boundary.
@@ -313,13 +319,15 @@ function profile(id, name, terms, offset, extra={}){
   }
   // residue periods (used by the meter cascade and the bass line)
   const per=m=>{ const r=S.terms.slice(0,Math.min(S.terms.length,240)).map(x=>Number(((x%BigInt(m))+BigInt(m))%BigInt(m)));
-    for(let p=2;p<=12;p++){ const skip=Math.min(4,r.length-2*p); if(skip<0) break; let ok=true; for(let i=skip;i+p<r.length;i++) if(r[i]!==r[i+p]){ ok=false; break; } if(ok && r.length>=skip+2*p) return p; } return 0; };
+    if(new Set(r.slice(4)).size<2) return 0;
+    for(let p=2;p<=12;p++){ const skip=Math.min(4,r.length-3*p); if(skip<0) break; let ok=true; for(let i=skip;i+p<r.length;i++) if(r[i]!==r[i+p]){ ok=false; break; } if(ok && r.length>=skip+3*p) return p; } return 0; };
   S.ground = per(2) || per(3) || 0;                       // residue period: drives the bass line
   if(!S.rec){ const h=fitHolonomic(S.terms); if(h){ S.holo=h; } }
   const mt=findMeter(S, per); S.period=mt.q; S.meterWhy=mt.why;
   if(S.rec){ S.order=1; S.orderWhy="exact linear recurrence"; }
   else if(S.holo){ S.order=0.75; S.orderWhy=`polynomial-coefficient recurrence (order ${S.holo.r}, degree ${S.holo.d})`; }
-  else if(S.period){ S.order=0.6; S.orderWhy="periodic residues"; }
+  else if(S.period && !mt.stat){ S.order=0.6; S.orderWhy="periodic residues"; }
+  else if(S.period){ S.order=0.6; S.orderWhy="statistically significant periodicity in its jumps"; }
   else { const rg=residueGain(S.terms); S.order=Math.min(0.5,rg.g); S.orderWhy= rg.m? `residues mod ${rg.m} predict the next one ${(100*rg.g).toFixed(0)}% better than chance` : "no detectable structure"; }
   S.free = S.order<0.6;
   S.fold = S.fold || (S.period>=5?S.period:5);
@@ -340,9 +348,16 @@ function profile(id, name, terms, offset, extra={}){
 }
 for(const [id,f] of Object.entries(FEATURED)) SEQS[id]=profile(id,f.name,null,0,f);
 
-// fetching: cached copy in this repo first, then oeis.org, then an optional ?proxy=
+// fetching: the OEIS's own data mirror on GitHub (github.com/oeis/oeisdata, readable from any page),
+// then a cached copy in this repo, then oeis.org's JSON, then an optional ?proxy=
 const PROXY=new URLSearchParams(location.search).get("proxy")||"";
+const OEISDATA="https://raw.githubusercontent.com/oeis/oeisdata/main/seq/";
+function parseSeqFile(txt){ let data="", name="", offset="0";
+  for(const line of txt.split("\n")){ const m=line.match(/^%([A-Za-z]) A\d{6}\s?(.*)$/); if(!m) continue;
+    if("STU".includes(m[1])) data+=m[2].trim(); else if(m[1]==="N" && !name) name=m[2].trim(); else if(m[1]==="O") offset=m[2].trim(); }
+  return data ? {data:data.replace(/,+$/,""), name, offset} : null; }
 async function fetchSeq(id){
+  try{ const r=await fetch(`${OEISDATA}${id.slice(0,4)}/${id}.seq`); if(r.ok){ const rec=parseSeqFile(await r.text()); if(rec) return rec; } }catch(e){}
   const api=`https://oeis.org/search?q=id:${id}&fmt=json`;
   const tries=[`data/${id}.json`, api]; if(PROXY) tries.push(PROXY+encodeURIComponent(api));
   for(const url of tries){ try{ const r=await fetch(url); if(!r.ok) continue; const j=await r.json();
@@ -356,7 +371,7 @@ async function loadSeq(raw){
   if(!SEQS[id]){
     $("astat2").textContent=`Fetching ${id} from the OEIS…`;
     try{ const rec=await fetchSeq(id); const terms=rec.data.split(",").map(x=>BigInt(x.trim()));
-      if(terms.length<8) throw new Error("too few terms");
+      if(terms.length<6) throw new Error("too few terms");
       SEQS[id]=profile(id,rec.name||id,terms,parseInt(String(rec.offset||"0").split(",")[0])||0);
       const o=document.createElement("option"); o.value=id; o.textContent=`${id} · ${ (rec.name||"").slice(0,32) }`; $("seq").appendChild(o);
     }catch(e){ $("astat2").innerHTML=`Couldn't load ${id} here (press NEXT to keep going). <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return false; }
