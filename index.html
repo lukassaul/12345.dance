@@ -28,8 +28,14 @@
   .sep { border-top:1px solid rgba(255,255,255,.1); margin:10px 0 6px; }
   #card { position:fixed; top:12px; left:50%; transform:translateX(-50%); width:min(640px,calc(100% - 640px)); min-width:420px; background:var(--panel);
           border:1px solid rgba(255,255,255,.14); border-radius:16px; padding:10px 16px 8px; text-align:center; }
-  #card .aid { font-size:15px; color:var(--dim); }
-  #card .aid a { font-size:28px; font-weight:800; color:var(--accent2); text-decoration:none; margin-right:8px; letter-spacing:.5px; }
+  #nav { display:flex; justify-content:center; align-items:center; gap:10px; margin-bottom:4px; }
+  #nav button { border:0; border-radius:999px; padding:8px 16px; font-weight:800; font-size:15px; letter-spacing:1px; cursor:pointer;
+                background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#14082b; box-shadow:0 0 14px rgba(255,95,210,.4); }
+  #nav input { width:150px; text-align:center; font:800 28px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent2);
+               background:rgba(0,0,0,.25); border:1px solid #3d2a63; border-radius:10px; padding:2px 6px; }
+  #astat2 { font-size:12px; color:#ffb3d9; min-height:0; }
+  #card .aid { font-size:14px; color:var(--dim); }
+  #card .aid a { color:var(--accent2); font-size:12px; }
   #card .aid a:hover { text-decoration:underline; }
   #ticker { font:600 20px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap; overflow:hidden; margin-top:2px; }
   #ticker span { display:inline-block; min-width:44px; padding:0 6px; color:var(--dim); transition:all .12s; }
@@ -60,7 +66,13 @@
 </header>
 
 <section id="card">
-  <div class="aid"><a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">A006054</a><span id="aname"></span></div>
+  <nav id="nav">
+    <button id="prev" title="previous A-number">◀ PREV</button>
+    <input id="cur" value="A006054" spellcheck="false" aria-label="A-number" title="type an A-number and press Enter">
+    <button id="next" title="next A-number">NEXT ▶</button>
+  </nav>
+  <div class="aid"><span id="aname"></span> <a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">oeis.org/A006054 ↗</a></div>
+  <div id="astat2"></div>
   <div id="ticker"></div>
   <div id="diffs"></div>
   <div class="credit">From <a href="https://oeis.org" target="_blank" rel="noopener">The On-Line Encyclopedia of Integer Sequences®</a>, founded by N. J. A. Sloane ·
@@ -72,11 +84,7 @@
 <div id="panel">
   <h2 id="panelToggle">Knobs <span>▾</span></h2>
   <div class="body">
-    <label>Any OEIS A-number</label>
-    <div style="display:flex;gap:6px"><input id="aq" placeholder="e.g. A000108" style="flex:1;min-width:0;background:#24163f;color:var(--ink);border:1px solid #3d2a63;border-radius:6px;padding:4px 6px">
-      <button id="ago" style="border:0;border-radius:6px;background:var(--accent);color:#14082b;font-weight:700;padding:4px 10px;cursor:pointer">Dance</button></div>
-    <div id="astat" style="font-size:11px;color:var(--dim);min-height:14px"></div>
-    <label>Sequence</label>
+    <label>Featured</label>
     <select id="seq">
       <option value="A006054">A006054 · σ (heptagon, Pisot)</option>
       <option value="A006053">A006053 · ρ (heptagon, not Pisot)</option>
@@ -293,18 +301,20 @@ async function fetchSeq(id){
       const rec=Array.isArray(j)? j[0] : (j && j.results ? j.results[0] : j); if(rec && rec.data) return rec; }catch(e){} }
   throw new Error("unavailable");
 }
+let navId="A006054";
 async function loadSeq(raw){
-  const m=String(raw).trim().toUpperCase().match(/^A?(\d{1,6})$/); if(!m){ $("astat").textContent="Type an A-number like A000108."; return; }
-  const id="A"+m[1].padStart(6,"0");
+  const m=String(raw).trim().toUpperCase().match(/^A?(\d{1,6})$/); if(!m){ $("astat2").textContent="Type an A-number like A000108."; return; }
+  const id="A"+m[1].padStart(6,"0"); navId=id; $("cur").value=id;
   if(!SEQS[id]){
-    $("astat").textContent=`Fetching ${id} from the OEIS…`;
+    $("astat2").textContent=`Fetching ${id} from the OEIS…`;
     try{ const rec=await fetchSeq(id); const terms=rec.data.split(",").map(x=>BigInt(x.trim()));
       if(terms.length<8) throw new Error("too few terms");
       SEQS[id]=profile(id,rec.name||id,terms,parseInt(String(rec.offset||"0").split(",")[0])||0);
       const o=document.createElement("option"); o.value=id; o.textContent=`${id} · ${ (rec.name||"").slice(0,32) }`; $("seq").appendChild(o);
-    }catch(e){ $("astat").innerHTML=`Couldn't load ${id} here. <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return; }
+    }catch(e){ $("astat2").innerHTML=`Couldn't load ${id} here (press NEXT to keep going). <a href="https://oeis.org/${id}" target="_blank" rel="noopener" style="color:var(--accent2)">Open it on oeis.org ↗</a>`; return; }
   }
-  $("astat").textContent=""; $("seq").value=id; location.hash=id; readKnobs(); walk=null; cardKey=""; showCard(SEQS[id],0);
+  $("astat2").textContent=""; $("seq").value=id; location.hash=id; readKnobs(); walk=null; cardKey=""; showCard(SEQS[id],0);
+  mIdx=0; lastNote=-1; organAllOff();
 }
 
 // ---------------------------------------------------------------- knobs
@@ -587,7 +597,8 @@ const fmtBig=x=>{ const neg=x<0n, s=(neg?-x:x).toString(); const out= s.length<=
 let cardKey="";
 function showCard(S,n){
   const key=S.id+":"+n; if(key===cardKey) return; cardKey=key;
-  $("alink").textContent=S.id; $("alink").href=$("alink2").href="https://oeis.org/"+S.id; $("aname").textContent=S.name.length>110?S.name.slice(0,108)+"…":S.name;
+  $("alink").textContent="oeis.org/"+S.id+" ↗"; $("alink").href=$("alink2").href="https://oeis.org/"+S.id; $("aname").textContent=S.name.length>110?S.name.slice(0,108)+"…":S.name;
+  if(document.activeElement!==$("cur") && navId===S.id) $("cur").value=S.id;
   const T=S.terms, lo=Math.max(0,n-4), hi=n+4;
   let h=""; for(let m=lo;m<=hi;m++) h+=`<span class="${m===n?"now":""}" title="a(${m+S.offset})">${fmtBig(T[m])}</span>`; $("ticker").innerHTML=h;
   // difference table: row k holds Δ^k a(m); the bold entries are the diagonal that ends at the current term
@@ -597,7 +608,11 @@ function showCard(S,n){
      r.map((v,i)=>`<span class="${i===r.length-1?"hot":""}">${fmtBig(v)}</span>`).join("")+`</div>`).join("");
 }
 showCard(SEQS[P.seq],0);
-$("ago").onclick=()=>loadSeq($("aq").value); $("aq").addEventListener("keydown",e=>{ if(e.key==="Enter") loadSeq($("aq").value); });
+const stepId=d=>"A"+String(Math.max(1,parseInt(navId.slice(1))+d)).padStart(6,"0");
+$("prev").onclick=()=>{ $("cur").value=stepId(-1); loadSeq($("cur").value); };
+$("next").onclick=()=>{ $("cur").value=stepId(+1); loadSeq($("cur").value); };
+$("cur").addEventListener("keydown",e=>{ if(e.key==="Enter"){ loadSeq($("cur").value); $("cur").blur(); } });
+$("seq").addEventListener("input",()=>{ navId=P.seq; $("cur").value=P.seq; location.hash=P.seq; $("astat2").textContent=""; });
 if(/^#A?\d{1,6}$/i.test(location.hash)) loadSeq(location.hash.slice(1));
 function updateMath(S,ev){
   const f=v=>v.toFixed(8);
