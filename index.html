@@ -34,6 +34,11 @@
                 background:linear-gradient(90deg,var(--accent),var(--accent2)); color:#14082b; box-shadow:0 0 14px rgba(255,95,210,.4); }
   #nav input { width:150px; text-align:center; font:800 28px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent2);
                background:rgba(0,0,0,.25); border:1px solid #3d2a63; border-radius:10px; padding:2px 6px; }
+  #enter { display:flex; justify-content:center; align-items:center; gap:8px; margin:2px 0 6px; }
+  #enter label { font-size:12px; font-weight:800; letter-spacing:1.5px; color:var(--accent); }
+  #enter input { width:170px; font:600 15px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:center; color:var(--ink);
+                 background:rgba(0,0,0,.3); border:1px solid #4a3577; border-radius:8px; padding:5px 8px; }
+  #enter button { border:0; border-radius:8px; padding:6px 12px; font-weight:800; cursor:pointer; background:var(--accent2); color:#14082b; }
   #astat2 { font-size:12px; color:#ffb3d9; min-height:0; }
   #card .aid { font-size:14px; color:var(--dim); }
   #card .aid a { color:var(--accent2); font-size:12px; }
@@ -74,6 +79,8 @@
     <button id="next" title="next A-number">NEXT ▶</button>
     <button id="rand" title="play a random sequence">🎲 RANDOM</button>
   </nav>
+  <div id="enter"><label for="enterNum">ENTER SERIES NUMBER</label>
+    <input id="enterNum" inputmode="numeric" placeholder="e.g. 45 or A000045" spellcheck="false"><button id="enterGo">GO ▶</button></div>
   <div class="aid"><span id="aorder" style="font-weight:700;margin-right:6px"></span><span id="aname"></span> <a id="alink" href="https://oeis.org/A006054" target="_blank" rel="noopener">oeis.org/A006054 ↗</a></div>
   <div id="astat2"></div>
   <div id="ticker"></div>
@@ -839,6 +846,8 @@ const stepId=d=>"A"+String(Math.max(1,parseInt(navId.slice(1))+d)).padStart(6,"0
 $("prev").onclick=()=>{ $("cur").value=stepId(-1); loadSeq($("cur").value); };
 $("next").onclick=()=>{ $("cur").value=stepId(+1); loadSeq($("cur").value); };
 $("first").onclick=()=>loadSeq("A000001");
+const enterGo=()=>{ const v=$("enterNum").value.trim(); if(!v) return; loadSeq(v).then(ok=>{ if(ok) $("enterNum").value=""; }); };
+$("enterGo").onclick=enterGo; $("enterNum").addEventListener("keydown",e=>{ if(e.key==="Enter") enterGo(); });
 // Random: OEIS has roughly 390,000 entries; if one can't be loaded, try another (up to 6 times).
 const MAX_A=390000;
 $("rand").onclick=async()=>{ for(let k=0;k<6;k++){ const id="A"+String(1+Math.floor(Math.random()*MAX_A)).padStart(6,"0"); if(await loadSeq(id)) return; } };
